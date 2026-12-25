@@ -1,0 +1,128 @@
+package com.ihvbd.controller.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.ihvbd.controller.HoverUiState
+import com.ihvbd.controller.HoverboardViewModel
+import com.ihvbd.controller.data.BoardProfile
+import com.ihvbd.controller.ui.theme.Cyan
+import com.ihvbd.controller.ui.theme.Mute
+
+private val NicknameChips = listOf("Jack's Board", "Charlie's Board")
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun BoardSwitcherSheet(state: HoverUiState, viewModel: HoverboardViewModel) {
+    if (!state.boardSwitcherOpen) return
+    ModalBottomSheet(
+        onDismissRequest = viewModel::closeBoardSwitcher,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+            Text("Saved boards", style = MaterialTheme.typography.headlineSmall)
+            Spacer(Modifier.height(8.dp))
+            if (state.savedBoards.isEmpty()) {
+                Text("No saved boards yet. Scan to add Jack's or Charlie's board.", color = Mute)
+            }
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(state.savedBoards, key = { it.mac }) { board ->
+                    SavedBoardRow(board, state, viewModel)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = viewModel::openScanner,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Scan for new board") }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SavedBoardRow(
+    board: BoardProfile,
+    state: HoverUiState,
+    viewModel: HoverboardViewModel,
+) {
+    val active = state.connectedMac.equals(board.mac, ignoreCase = true)
+    val editing = state.editingMac.equals(board.mac, ignoreCase = true)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { viewModel.connectSaved(board) },
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(board.displayName)
+                Text(
+                    "${board.advertisedName.ifBlank { "Board" }} · ${board.mac}",
+                    color = Mute,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Text(if (active) "Connected" else "Connect", color = if (active) Cyan else Mute)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = { viewModel.startNicknameEdit(board) }) { Text("Rename") }
+            TextButton(onClick = { viewModel.forgetBoard(board.mac) }) { Text("Forget") }
+        }
+        if (editing) {
+            OutlinedTextField(
+                value = state.nicknameDraft,
+                onValueChange = viewModel::setNicknameDraft,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Nickname") },
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(top = 8.dp),
+            ) {
+                NicknameChips.forEach { chip ->
+                    FilterChip(
+                        selected = state.nicknameDraft == chip,
+                        onClick = { viewModel.applyNicknameChip(chip) },
+                        label = { Text(chip) },
+                    )
+                }
+            }
+            OutlinedButton(
+                onClick = viewModel::saveNickname,
+                modifier = Modifier.padding(top = 8.dp),
+            ) { Text("Save nickname") }
+        }
+    }
+}
