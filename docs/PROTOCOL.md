@@ -103,6 +103,8 @@ The board replies `CODE_OK` or `CODE_NG`. The default code is `000000`. After a 
 
 Light modes: `A4` Solid, `A2` Random, `A3` Strobe, `A9` Music, `AE` Off. `tt` is `00`–`99`. Colour is six hex digits. The ihvbd01 default sends BGR order; Admin can switch to RGB.
 
+App-driven scenes keep the board in Solid mode and rewrite colour on a timer: Rainbow every 600 ms (`+PRGB=A405...`), Police every 450 ms, Festive red/green alternate, Sunset warm orange/purple cycle. A manual colour, swatch, board light mode, or disconnect stops the scene loop.
+
 Useful ASCII notifications:
 
 | Prefix | Meaning |
@@ -157,6 +159,8 @@ Riding presets reuse the same builders:
 | Outdoor | Sport | 9 (15 km/h) | 6 | 9 |
 
 If the current gear already matches, the preset skips the gear sequence and only sends power, steering, and max speed.
+
+Dashboard **Slow Down** uses the Indoor targets: Beginner gear, max speed 0, power 2, steering 4. It holds those values the same way a preset does.
 
 ### XOR checksum
 

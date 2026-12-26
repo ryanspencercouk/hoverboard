@@ -69,6 +69,9 @@ fun HoverboardRoot(
 
     BackHandler(enabled = state.pinPadVisible) { viewModel.dismissPinPad() }
     BackHandler(enabled = state.adminOpen && !state.pinPadVisible) { viewModel.closeAdmin() }
+    BackHandler(enabled = state.boardStatsOpen && !state.adminOpen && !state.pinPadVisible) {
+        viewModel.closeBoardStats()
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -129,6 +132,7 @@ fun HoverboardRoot(
 
     ScannerSheet(state, viewModel)
     BoardSwitcherSheet(state, viewModel)
+    BoardStatsSheet(state, viewModel)
 
     state.passwordPrompt?.let { prompt ->
         AlertDialog(

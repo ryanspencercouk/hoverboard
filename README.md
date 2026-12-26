@@ -1,6 +1,6 @@
 # Hoverboard
 
-Native Android BLE controller for the `ihvbd01` hoverboard. Version **1.1.1** (`versionCode` 6) replaces the stock iHoverboard 1.0.1 app with a local GATT client: no maps, ride tracking, accounts, ads, or network backend.
+Native Android BLE controller for the `ihvbd01` hoverboard. Version **1.2.0** (`versionCode` 7) replaces the stock iHoverboard 1.0.1 app with a local GATT client: no maps, ride tracking, accounts, ads, or network backend.
 
 The launcher name is **Hoverboard**. The application id stays `com.ihvbd.controller`, so this build updates in place over earlier sideloaded versions.
 
@@ -8,7 +8,7 @@ The launcher name is **Hoverboard**. The application id stays `com.ihvbd.control
 
 ## Screenshots
 
-These images are **simulated UI previews** of the v1.1.1 Compose screens. They are not photographs of a phone or a live board.
+These images are **simulated UI previews** of the compact Compose screens. They are not photographs of a phone or a live board.
 
 <p align="center">
   <img src="docs/screenshots/dashboard.png" alt="Dashboard preview" width="180" />
@@ -20,12 +20,17 @@ These images are **simulated UI previews** of the v1.1.1 Compose screens. They a
 
 | Dashboard | Lights | Tuning | Admin | Board switcher |
 | --- | --- | --- | --- | --- |
-| Jack's Board, 84% battery, 7.4 mph, Sport, power on | Cyan RGB preview, swatches, sliders, light modes | Indoor / Balanced / Outdoor presets, speed, power, steering | Parent PIN, rename, passwords, self-check, decoded telemetry | Jack's Board connected, Charlie's Board saved |
+| Jack's Board, battery estimate, top speed, session time, Slow Down | RGB preview, scenes, favourite colours, sliders, light modes | Indoor / Balanced / Outdoor presets, speed, power, steering | Parent PIN, rename, passwords, self-check, decoded telemetry | Jack's Board connected, Charlie's Board saved |
 
 ## Features
 
 - Compact Dashboard, Lights, and Tuning tabs that stay on one phone screen
 - Saved boards for Jack's and Charlie's hoverboards, with nickname, advertised name, MAC, and per-MAC Keystore password
+- Per-board high scores keyed by MAC: top speed, longest ride, total sessions, plus live session time
+- Dashboard stats strip that opens a Board Stats sheet with Jack's Board vs Charlie's Board scores and a per-board reset
+- Battery remaining-time estimate after a 2% drop over at least 2 minutes, counted down to a 10% reserve
+- One-tap **Slow Down** on Dashboard: Beginner gear, max speed 0, power 2, steering 4
+- App-driven LED scenes on Lights: Rainbow, Police, Festive, and Sunset, plus up to 4 saved favourite colours
 - One-tap Indoor, Balanced, and Outdoor riding presets
 - Optional 4-digit parent PIN for Tuning and Admin; Dashboard and Lights stay open
 - Low-battery vibration and a dismissible Dashboard banner at 20% or below
@@ -33,10 +38,11 @@ These images are **simulated UI previews** of the v1.1.1 Compose screens. They a
 - Mutual-auth handshake ported from the stock app, default password `000000`
 - Serialized GATT writes, write-type matching, 200 ms control spacing, and F6 confirmation hold
 - BLE diagnostics log with copy, save, and export
+- GitHub Actions auto-release on `v*` tags, attaching `Hoverboard-<version>.apk`
 
 ## Compared with the stock iHoverboard app
 
-| | Stock iHoverboard 1.0.1 | Hoverboard 1.1.1 |
+| | Stock iHoverboard 1.0.1 | Hoverboard 1.2.0 |
 | --- | --- | --- |
 | Network | HTTP backend, accounts, ride upload | None. Cleartext traffic is disabled |
 | Location / maps | GPS ride tracking | No location permission on Android 12+; legacy scan location is capped at API 30 |
@@ -48,9 +54,9 @@ These images are **simulated UI previews** of the v1.1.1 Compose screens. They a
 
 ## Install
 
-This repository builds a debug APK for sideloading. It is not a Play Store listing.
+This repository builds a debug APK for sideloading. Tagged GitHub Releases also attach `Hoverboard-<version>.apk`. It is not a Play Store listing.
 
-1. Build or copy `app/build/outputs/apk/debug/app-debug.apk`.
+1. Build or copy `app/build/outputs/apk/debug/app-debug.apk`, or download the APK from the GitHub Release.
 2. On the phone, allow installs from the file manager or browser you use to open the APK.
 3. Install the APK. If an older `com.ihvbd.controller` build is already present, install over it; do not uninstall first unless you intend to wipe saved boards and Keystore passwords.
 4. Grant Nearby devices / Bluetooth permission. Android 11 and older also ask for location because legacy BLE scan requires it.
@@ -64,6 +70,7 @@ A parent account can approve the sideload:
 2. Approve the install from the parent device.
 3. After install, leave Bluetooth permission allowed so the child can use Dashboard and Lights.
 4. Optional: set a Parent PIN in Admin so Tuning and Admin stay locked.
+5. Use **Slow Down** on Dashboard if the kids are going too fast indoors. It stays available while Tuning is PIN-locked.
 
 If Family Link blocks unknown sources, install once from the parent phone's approval flow rather than disabling supervision.
 
@@ -78,12 +85,21 @@ Requirements: JDK 17+, Android SDK 35.
 
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk` and signed with the debug keystore.
 
+## Auto-release
+
+`.github/workflows/release.yml` runs on `v*` tag pushes and `workflow_dispatch`. It sets up JDK 17 and the Android SDK, runs `./gradlew test` and `./gradlew assembleDebug`, renames the APK to `Hoverboard-<version>.apk`, and creates or updates the GitHub Release with generated notes.
+
+```bash
+git tag v1.2.0
+git push origin v1.2.0
+```
+
 ## Architecture
 
-- `protocol/` — UUIDs, scan matching, stock encryption, mutual auth, command builders, checksums, telemetry, self-check, presets
+- `protocol/` — UUIDs, scan matching, stock encryption, mutual auth, command builders, checksums, telemetry, self-check, presets, Slow Down, battery drain estimate, LED scenes
 - `ble/` — scan, GATT queue, handshake, reconnect, diagnostics export
-- `data/` — Keystore passwords and PIN, saved board profiles, app preferences
-- `ui/` — Jetpack Compose Material 3 screens for Dashboard, Lights, Tuning, Admin, scanner, and board switcher
+- `data/` — Keystore passwords and PIN, saved board profiles, per-MAC stats, favourite colours, app preferences
+- `ui/` — Jetpack Compose Material 3 screens for Dashboard, Lights, Tuning, Admin, scanner, board switcher, and board stats
 
 Connection flow: scan → GATT connect → notify → mutual auth → `CODE=` → `GETDEVID` / units / lights query → live `F1`–`F7` telemetry.
 
@@ -94,4 +110,6 @@ See [docs/PROTOCOL.md](docs/PROTOCOL.md) for frame layouts, checksums, the `F6` 
 - Default board password is `000000`. Change it in Admin if the board is shared.
 - Parent PIN is off until a parent sets one.
 - Max speed stays locked in Beginner gear.
+- **Slow Down** immediately queues Beginner gear, max speed 0, power 2, and steering 4.
 - Low-battery alert fires once per connection until the reported battery rises above 25% or the board reconnects.
+- Battery ride-time is an estimate from observed drain and stops at a 10% reserve. It shows `Est. —` until the board has dropped at least 2% over 2 minutes.

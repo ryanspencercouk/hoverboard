@@ -1,8 +1,9 @@
 package com.ihvbd.controller.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,7 +31,11 @@ import androidx.compose.ui.unit.dp
 import com.ihvbd.controller.HoverUiState
 import com.ihvbd.controller.HoverboardViewModel
 import com.ihvbd.controller.ble.LinkState
+import com.ihvbd.controller.data.FavouriteColours
+import com.ihvbd.controller.protocol.LedScene
 import com.ihvbd.controller.protocol.LightMode
+import com.ihvbd.controller.protocol.RgbColour
+import com.ihvbd.controller.ui.theme.Cyan
 import com.ihvbd.controller.ui.theme.Mute
 import com.ihvbd.controller.ui.theme.Panel
 
@@ -45,7 +50,7 @@ private val Swatches = listOf(
     Triple(255, 255, 255),
 )
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun LightsScreen(state: HoverUiState, viewModel: HoverboardViewModel) {
     val lights = state.lights
@@ -54,15 +59,15 @@ fun LightsScreen(state: HoverUiState, viewModel: HoverboardViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text("Lights", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
+                .height(40.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(preview)
                 .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp)),
@@ -76,13 +81,46 @@ fun LightsScreen(state: HoverUiState, viewModel: HoverboardViewModel) {
             Swatches.forEach { (r, g, b) ->
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(30.dp)
                         .clip(CircleShape)
                         .background(Color(r, g, b))
-                        .clickable(enabled = connected) {
-                            viewModel.updateLights { it.copy(red = r, green = g, blue = b) }
-                            viewModel.applyLights()
-                        },
+                        .combinedClickable(
+                            enabled = connected,
+                            onClick = { viewModel.applyManualColour(r, g, b) },
+                            onLongClick = { viewModel.saveCurrentAsFavourite() },
+                        ),
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Favs", color = Mute, style = MaterialTheme.typography.labelMedium)
+            repeat(FavouriteColours.MAX) { index ->
+                FavouriteSwatch(
+                    colour = state.favouriteColours.getOrNull(index),
+                    enabled = connected,
+                    onTap = { viewModel.tapFavourite(index) },
+                    onLongPress = { viewModel.replaceFavourite(index) },
+                )
+            }
+            Text("Hold a swatch to save", color = Mute, style = MaterialTheme.typography.labelSmall)
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            LedScene.entries.forEach { scene ->
+                FilterChip(
+                    selected = state.activeScene == scene,
+                    onClick = { viewModel.startScene(scene) },
+                    enabled = connected,
+                    label = { Text(scene.label) },
+                    modifier = Modifier.weight(1f),
                 )
             }
         }
@@ -92,7 +130,7 @@ fun LightsScreen(state: HoverUiState, viewModel: HoverboardViewModel) {
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .background(Panel)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             CompactColorSlider("Red", lights.red, Color(0xFFFF6B7A), connected, viewModel::applyLights) {
@@ -111,17 +149,17 @@ fun LightsScreen(state: HoverUiState, viewModel: HoverboardViewModel) {
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .background(Panel)
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text("Mode", color = Mute, style = MaterialTheme.typography.labelMedium)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 LightMode.entries.forEach { mode ->
                     FilterChip(
-                        selected = lights.mode == mode,
+                        selected = lights.mode == mode && state.activeScene == null,
                         onClick = { viewModel.setLightMode(mode) },
                         enabled = connected,
                         label = { Text(mode.label) },
@@ -139,7 +177,40 @@ fun LightsScreen(state: HoverUiState, viewModel: HoverboardViewModel) {
                 valueRange = 1f..20f,
                 steps = 18,
                 enabled = connected && lights.mode != LightMode.OFF,
+                modifier = Modifier.height(28.dp),
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FavouriteSwatch(
+    colour: RgbColour?,
+    enabled: Boolean,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    val fill = if (colour == null) {
+        Color.Transparent
+    } else {
+        Color(colour.red, colour.green, colour.blue)
+    }
+    Box(
+        modifier = Modifier
+            .size(26.dp)
+            .clip(CircleShape)
+            .background(fill)
+            .border(1.dp, if (colour == null) Mute else Cyan.copy(alpha = 0.7f), CircleShape)
+            .combinedClickable(
+                enabled = enabled,
+                onClick = onTap,
+                onLongClick = onLongPress,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (colour == null) {
+            Text("+", color = Mute, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -164,7 +235,9 @@ private fun CompactColorSlider(
             onValueChangeFinished = onFinished,
             valueRange = 0f..255f,
             enabled = enabled,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .height(28.dp),
         )
         Text("$value", color = accent, style = MaterialTheme.typography.labelMedium)
     }
