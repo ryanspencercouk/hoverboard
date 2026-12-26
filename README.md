@@ -87,7 +87,7 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk` and sign
 
 ## Auto-release
 
-`.github/workflows/release.yml` runs on `v*` tag pushes and `workflow_dispatch`. It sets up JDK 17 and the Android SDK, runs `./gradlew test` and `./gradlew assembleDebug`, renames the APK to `Hoverboard-<version>.apk`, and creates or updates the GitHub Release with generated notes.
+`.github/workflows/release.yml` runs on `v*` tag pushes and `workflow_dispatch`. It sets up JDK 17, accepts the runner Android SDK licenses with `sdkmanager`, installs platform 35 and build-tools 35.0.0, runs `./gradlew test` and `./gradlew assembleDebug`, renames the APK to `Hoverboard-<version>.apk`, and creates or updates the GitHub Release with generated notes.
 
 ```bash
 git tag v1.2.0
