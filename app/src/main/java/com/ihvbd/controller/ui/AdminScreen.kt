@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.ihvbd.controller.BuildConfig
 import com.ihvbd.controller.HoverUiState
 import com.ihvbd.controller.HoverboardViewModel
 import com.ihvbd.controller.ble.LinkState
@@ -71,7 +72,14 @@ fun AdminScreen(
             IconButton(onClick = viewModel::closeAdmin) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
             }
-            Text("Admin", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text("Admin", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Hoverboard v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                    color = Mute,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             if (state.pinEnabled) {
                 IconButton(onClick = viewModel::lockParent) {
                     Icon(Icons.Outlined.Lock, contentDescription = "Lock Admin")

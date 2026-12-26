@@ -42,7 +42,7 @@ A "show all devices" fallback disables the filter.
 5. `GETDEVID`, `+UNIT=?`, `+PRGB=?`.
 6. Mark the link connected and remember the board profile.
 
-If notifications stop for 3 seconds after the first packet, the client drops the link and may auto-reconnect to the last MAC.
+If notifications stop for 8 seconds after the first packet, the client drops the link and may auto-reconnect to the last MAC.
 
 ## Mutual authentication
 
@@ -141,7 +141,7 @@ Used by standby, tuning, gear, and self-check frames. Count the `0` bits in the 
 | Self-check start | `AA8F010ABB` |
 | Self-check stop | `AA8F000BBB` |
 
-Max speed seekbar `0` is 6 km/h; seekbar `9` is 15 km/h. Beginner gear locks max speed.
+Max speed seekbar `0` is 6 km/h; seekbar `9` is 15 km/h. The board accepts `AA 6F` max-speed writes in Beginner gear as well as Sport. Max speed is the tilt-back/warning threshold, not a hard brake.
 
 Gear changes send three frames, 200 ms apart:
 

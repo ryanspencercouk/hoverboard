@@ -1,6 +1,6 @@
 # Hoverboard
 
-Native Android BLE controller for the `ihvbd01` hoverboard. Version **1.2.0** (`versionCode` 7) replaces the stock iHoverboard 1.0.1 app with a local GATT client: no maps, ride tracking, accounts, ads, or network backend.
+Native Android BLE controller for the `ihvbd01` hoverboard. Version **1.2.1** (`versionCode` 8) replaces the stock iHoverboard 1.0.1 app with a local GATT client: no maps, ride tracking, accounts, ads, or network backend.
 
 The launcher name is **Hoverboard**. The application id stays `com.ihvbd.controller`, so this build updates in place over earlier sideloaded versions.
 
@@ -31,6 +31,9 @@ These images are **simulated UI previews** of the compact Compose screens. They 
 - Battery remaining-time estimate after a 2% drop over at least 2 minutes, counted down to a 10% reserve
 - One-tap **Slow Down** on Dashboard: Beginner gear, max speed 0, power 2, steering 4
 - App-driven LED scenes on Lights: Rainbow, Police, Festive, and Sunset, plus up to 4 saved favourite colours
+- Max Speed, Power, and Steering sliders stay adjustable in Beginner gear
+- BLE notification watchdog waits 8 seconds before dropping a quiet link
+- Admin shows the installed `Hoverboard vX.Y.Z (versionCode)` string
 - One-tap Indoor, Balanced, and Outdoor riding presets
 - Optional 4-digit parent PIN for Tuning and Admin; Dashboard and Lights stay open
 - Low-battery vibration and a dismissible Dashboard banner at 20% or below
@@ -42,7 +45,7 @@ These images are **simulated UI previews** of the compact Compose screens. They 
 
 ## Compared with the stock iHoverboard app
 
-| | Stock iHoverboard 1.0.1 | Hoverboard 1.2.0 |
+| | Stock iHoverboard 1.0.1 | Hoverboard 1.2.1 |
 | --- | --- | --- |
 | Network | HTTP backend, accounts, ride upload | None. Cleartext traffic is disabled |
 | Location / maps | GPS ride tracking | No location permission on Android 12+; legacy scan location is capped at API 30 |
@@ -109,7 +112,7 @@ See [docs/PROTOCOL.md](docs/PROTOCOL.md) for frame layouts, checksums, the `F6` 
 
 - Default board password is `000000`. Change it in Admin if the board is shared.
 - Parent PIN is off until a parent sets one.
-- Max speed stays locked in Beginner gear.
+- Max speed can be adjusted in Beginner gear. It sets the board's tilt-back/warning threshold, not a hard brake.
 - **Slow Down** immediately queues Beginner gear, max speed 0, power 2, and steering 4.
 - Low-battery alert fires once per connection until the reported battery rises above 25% or the board reconnects.
 - Battery ride-time is an estimate from observed drain and stops at a 10% reserve. It shows `Est. —` until the board has dropped at least 2% over 2 minutes.

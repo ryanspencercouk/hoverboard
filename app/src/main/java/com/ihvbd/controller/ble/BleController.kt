@@ -329,11 +329,6 @@ class BleController(
     }
 
     fun setMaxSpeed(level: Int) {
-        val gear = _telemetry.value.gear ?: currentGear
-        if (gear == Gear.BEGINNER && level > 0) {
-            _status.value = "Max speed is locked in Beginner gear"
-            return
-        }
         pendingMaxSpeed = level
         pendingMaxSpeedUntil = System.currentTimeMillis() + CONTROL_HOLD_MS
         _telemetry.update { it.copy(maxSpeed = level) }
@@ -723,9 +718,9 @@ class BleController(
         watchdogJob?.cancel()
         watchdogJob = scope.launch {
             while (_linkState.value == LinkState.CONNECTED) {
-                delay(500)
-                if (receivedAnyNotify && System.currentTimeMillis() - lastRxAt > 3_000) {
-                    logInfo("No notifications for 3s, dropping link")
+                delay(LinkWatchdog.POLL_INTERVAL_MS)
+                if (LinkWatchdog.shouldDrop(receivedAnyNotify, lastRxAt, System.currentTimeMillis())) {
+                    logInfo(LinkWatchdog.dropReason())
                     handleDrop("Link lost")
                     break
                 }

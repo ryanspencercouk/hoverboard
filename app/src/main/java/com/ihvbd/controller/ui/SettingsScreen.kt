@@ -35,8 +35,8 @@ import androidx.compose.ui.unit.dp
 import com.ihvbd.controller.HoverUiState
 import com.ihvbd.controller.HoverboardViewModel
 import com.ihvbd.controller.ble.LinkState
-import com.ihvbd.controller.protocol.Gear
 import com.ihvbd.controller.protocol.RidingPreset
+import com.ihvbd.controller.protocol.TuningPolicy
 import com.ihvbd.controller.ui.theme.Mute
 import com.ihvbd.controller.ui.theme.Panel
 
@@ -46,7 +46,6 @@ fun SettingsScreen(
     viewModel: HoverboardViewModel,
 ) {
     val connected = state.linkState == LinkState.CONNECTED
-    val beginner = (state.telemetry.gear ?: Gear.BEGINNER) == Gear.BEGINNER
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -101,10 +100,10 @@ fun SettingsScreen(
                 title = "Max speed",
                 value = state.telemetry.maxSpeed ?: 0,
                 range = 0..9,
-                enabled = connected && !beginner,
+                enabled = TuningPolicy.maxSpeedSliderEnabled(connected),
                 valueLabel = maxSpeedLabel(state.telemetry.maxSpeed ?: 0, state.displayMph),
                 mph = state.displayMph,
-                hint = if (beginner) "Available in Sport gear" else null,
+                hint = "Tilt-back warning, not a hard brake",
                 onChange = viewModel::setMaxSpeed,
             )
             CompactTuneSlider(
