@@ -8,9 +8,11 @@ import android.os.VibratorManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ihvbd.controller.ble.DiagLine
+import com.ihvbd.controller.ble.LightsRouter
 import com.ihvbd.controller.ble.LinkState
 import com.ihvbd.controller.ble.PasswordPrompt
 import com.ihvbd.controller.ble.ScannedBoard
+import com.ihvbd.controller.ble.SessionSnapshot
 import com.ihvbd.controller.data.BoardProfile
 import com.ihvbd.controller.data.BoardStats
 import com.ihvbd.controller.data.BoardStatsCodec
@@ -38,6 +40,20 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+data class LiveBoardUi(
+    val mac: String,
+    val nickname: String,
+    val linkState: LinkState,
+    val telemetry: BoardTelemetry,
+    val speed: Float,
+    val odometer: Float,
+    val trip: Float,
+    val sessionElapsedMs: Long,
+    val batteryEstimateLabel: String,
+    val lowBattery: Boolean,
+    val stats: BoardStats,
+)
 
 data class LightsUi(
     val mode: LightMode = LightMode.SOLID,
@@ -101,6 +117,9 @@ data class HoverUiState(
     val batteryEstimateLabel: String = "Est. —",
     val favouriteColours: List<RgbColour> = emptyList(),
     val activeScene: LedScene? = null,
+    val liveBoards: List<LiveBoardUi> = emptyList(),
+    val adminTargetMac: String? = null,
+    val lightsTarget: String = LightsRouter.BOTH,
 )
 
 enum class PinPadTarget { ADMIN }
@@ -113,9 +132,9 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
     private val statsStore = app.boardStats
     private val pinStore = app.pinStore
     private val pinLock = PinLock(pinStore.isEnabled())
-    private val batteryTracker = BatteryAlertTracker()
-    private val drainEstimator = BatteryDrainEstimator()
-    private val sessionTracker = RideSessionTracker()
+    private val batteryTrackers = mutableMapOf<String, BatteryAlertTracker>()
+    private val drainEstimators = mutableMapOf<String, BatteryDrainEstimator>()
+    private val sessionTrackers = mutableMapOf<String, RideSessionTracker>()
     private val scenePlayer = LedScenePlayer()
     private var sceneJob: Job? = null
 
@@ -174,27 +193,49 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
             boardStats = stats,
             activeBoardStats = BoardStatsCodec.get(stats, mac),
         )
+    }.combine(ble.sessionsFlow) { state, sessions ->
+        val live = sessions.filter { it.linkState == LinkState.CONNECTED }.map { snapshot ->
+            liveBoardUi(snapshot, state.displayMph)
+        }
+        val target = ble.adminTargetMac ?: live.firstOrNull()?.mac
+        val focused = live.firstOrNull { it.mac.equals(target, ignoreCase = true) } ?: live.firstOrNull()
+        state.copy(
+            liveBoards = live,
+            adminTargetMac = target,
+            lightsTarget = ble.lightsTarget,
+            telemetry = focused?.telemetry ?: state.telemetry,
+            speed = focused?.speed ?: 0f,
+            odometer = focused?.odometer ?: 0f,
+            trip = focused?.trip ?: 0f,
+            sessionElapsedMs = focused?.sessionElapsedMs ?: 0L,
+            batteryEstimateLabel = focused?.batteryEstimateLabel ?: "Est. —",
+            activeBoardStats = focused?.stats ?: state.activeBoardStats,
+            activeNickname = when {
+                live.size >= 2 -> "2 boards live"
+                live.size == 1 -> live.first().nickname
+                else -> nicknameFor(prefs.lastMac, prefs.lastName)
+            },
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), local.value)
 
     init {
         viewModelScope.launch {
-            combine(ble.linkState, ble.telemetry, ble.connectedMac) { link, telemetry, mac ->
-                RideSnapshot(link, telemetry, mac)
-            }.collect { snapshot ->
-                onRideSnapshot(snapshot)
+            ble.sessionsFlow.collect { sessions ->
+                onSessions(sessions)
             }
         }
         viewModelScope.launch {
             while (isActive) {
                 delay(1_000)
-                if (sessionTracker.active) {
-                    local.update { it.copy(sessionElapsedMs = sessionTracker.elapsedMs(System.currentTimeMillis())) }
+                val now = System.currentTimeMillis()
+                if (sessionTrackers.values.any { it.active }) {
+                    local.update { it.copy(sessionElapsedMs = sessionTrackers.values.maxOf { tracker -> tracker.elapsedMs(now) }) }
                 }
             }
         }
         viewModelScope.launch {
-            ble.linkState.collect { link ->
-                if (link != LinkState.CONNECTED) stopScene()
+            ble.sessionsFlow.collect { sessions ->
+                if (sessions.none { it.linkState == LinkState.CONNECTED }) stopScene()
             }
         }
     }
@@ -222,7 +263,7 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
 
     fun closeScanner() {
         local.update { it.copy(scannerOpen = false) }
-        if (ble.linkState.value != LinkState.CONNECTED) ble.stopScan()
+        if (ble.connectedMacs().isEmpty()) ble.stopScan()
     }
 
     fun openBoardSwitcher() {
@@ -259,17 +300,38 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
     fun connectSaved(profile: BoardProfile) {
         local.update {
             it.copy(
-                boardSwitcherOpen = false,
                 scannerOpen = false,
                 connectedName = profile.advertisedName.ifBlank { profile.nickname },
             )
         }
-        if (ble.connectedMac.value.equals(profile.mac, ignoreCase = true) &&
-            ble.linkState.value == LinkState.CONNECTED
-        ) {
-            return
-        }
         ble.connect(profile.mac, profile.advertisedName.ifBlank { profile.nickname })
+    }
+
+    fun toggleSavedBoard(profile: BoardProfile) {
+        val live = ble.connectedMacs().any { it.equals(profile.mac, ignoreCase = true) }
+        if (live) {
+            ble.disconnect(profile.mac, userInitiated = true)
+        } else {
+            connectSaved(profile)
+        }
+    }
+
+    fun connectAllSaved() {
+        ble.connectAll(
+            boards.boards.value.take(2).map { profile ->
+                profile.mac to profile.advertisedName.ifBlank { profile.nickname }
+            },
+        )
+    }
+
+    fun setAdminTarget(mac: String) {
+        ble.setAdminTarget(mac)
+        local.update { it.copy(adminTargetMac = mac.uppercase()) }
+    }
+
+    fun setLightsTarget(target: String) {
+        ble.setLightsTarget(target)
+        local.update { it.copy(lightsTarget = target) }
     }
 
     fun startNicknameEdit(profile: BoardProfile) {
@@ -298,19 +360,19 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
             prefs.lastMac = null
             prefs.lastName = null
         }
-        if (ble.connectedMac.value.equals(mac, ignoreCase = true)) {
-            ble.disconnect(userInitiated = true)
+        if (ble.connectedMacs().any { it.equals(mac, ignoreCase = true) }) {
+            ble.disconnect(mac, userInitiated = true)
         }
         local.update { it.copy(editingMac = null, nicknameDraft = "") }
     }
 
-    fun disconnect() = ble.disconnect(userInitiated = true)
+    fun disconnect() = ble.disconnectAll(userInitiated = true)
 
     fun reconnect() {
         prefs.autoReconnect = true
         local.update { it.copy(autoReconnect = true) }
-        val mac = prefs.lastMac
-        if (mac != null) ble.connect(mac, prefs.lastName) else openBoardSwitcher()
+        ble.maybeReconnect()
+        if (boards.boards.value.isEmpty() && prefs.lastMac == null) openBoardSwitcher()
     }
 
     fun submitPassword(password: String) {
@@ -355,7 +417,7 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
     fun applyLights() {
         stopScene()
         val lights = local.value.lights
-        ble.setLights(lights.mode, lights.time, lights.red, lights.green, lights.blue)
+        sendLights(lights)
     }
 
     fun setLightMode(mode: LightMode) {
@@ -394,7 +456,7 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
                         ),
                     )
                 }
-                if (ble.linkState.value == LinkState.CONNECTED) {
+                if (ble.connectedMacs().isNotEmpty()) {
                     ble.setLights(LightMode.SOLID, 5, colour.red, colour.green, colour.blue)
                 }
                 delay(scene.intervalMs)
@@ -591,43 +653,68 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun dismissLowBattery() {
-        batteryTracker.dismiss()
+        batteryTrackers.values.forEach { it.dismiss() }
         local.update { it.copy(lowBatteryVisible = false) }
     }
 
     fun clearDiag() = ble.clearDiag()
 
-    fun exportLogText(): String = ble.exportLogText()
+    fun exportLogText(): String {
+        val mac = ble.adminTargetMac ?: ble.connectedMac.value
+        return ble.exportLogText(nicknameFor(mac, ble.connectedName.value))
+    }
 
     fun sendRaw(text: String) = ble.sendRaw(text)
 
-    private fun onRideSnapshot(snapshot: RideSnapshot) {
+    private fun onSessions(sessions: List<SessionSnapshot>) {
         val now = System.currentTimeMillis()
-        val connected = snapshot.link == LinkState.CONNECTED
-        val fired = batteryTracker.onLink(connected, snapshot.mac, snapshot.telemetry.batteryPercent)
-        if (fired) vibrateLowBattery()
-        val estimate = drainEstimator.onLink(connected, snapshot.mac, snapshot.telemetry.batteryPercent, now)
-        if (connected && snapshot.mac != null) {
-            val started = sessionTracker.onConnected(snapshot.mac, now)
-            if (started) statsStore.recordSessionStart(snapshot.mac)
+        val liveMacs = sessions.filter { it.linkState == LinkState.CONNECTED }.map { it.mac.uppercase() }.toSet()
+        sessionTrackers.keys.filter { it !in liveMacs }.forEach { mac ->
+            sessionTrackers[mac]?.onDisconnected()
+            batteryTrackers[mac]?.onLink(false, null, null)
+            drainEstimators[mac]?.onLink(false, null, null, now)
+        }
+        var fired = false
+        var banner = false
+        sessions.filter { it.linkState == LinkState.CONNECTED }.forEach { snapshot ->
+            val mac = snapshot.mac.uppercase()
+            val tracker = batteryTrackers.getOrPut(mac) { BatteryAlertTracker() }
+            val drain = drainEstimators.getOrPut(mac) { BatteryDrainEstimator() }
+            val session = sessionTrackers.getOrPut(mac) { RideSessionTracker() }
+            if (tracker.onLink(true, mac, snapshot.telemetry.batteryPercent)) fired = true
+            if (tracker.bannerVisible) banner = true
+            drain.onLink(true, mac, snapshot.telemetry.batteryPercent, now)
+            if (session.onConnected(mac, now)) statsStore.recordSessionStart(mac)
             snapshot.telemetry.speedRaw?.let { speed ->
-                sessionTracker.noteSpeed(speed)
-                statsStore.recordTopSpeed(snapshot.mac, speed)
+                session.noteSpeed(speed)
+                statsStore.recordTopSpeed(mac, speed)
             }
             snapshot.telemetry.tripRaw?.let { trip ->
-                sessionTracker.noteTrip(trip)
-                statsStore.recordLongestRide(snapshot.mac, trip)
+                session.noteTrip(trip)
+                statsStore.recordLongestRide(mac, trip)
             }
-        } else if (!connected) {
-            sessionTracker.onDisconnected()
         }
-        local.update {
-            it.copy(
-                lowBatteryVisible = batteryTracker.bannerVisible,
-                batteryEstimateLabel = if (connected) estimate.label else "Est. —",
-                sessionElapsedMs = sessionTracker.elapsedMs(now),
-            )
-        }
+        if (fired) vibrateLowBattery()
+        local.update { it.copy(lowBatteryVisible = banner) }
+    }
+
+    private fun liveBoardUi(snapshot: SessionSnapshot, displayMph: Boolean): LiveBoardUi {
+        val mph = snapshot.telemetry.unitsMph ?: displayMph
+        val mac = snapshot.mac.uppercase()
+        val drain = drainEstimators[mac]
+        return LiveBoardUi(
+            mac = mac,
+            nickname = nicknameFor(mac, snapshot.name),
+            linkState = snapshot.linkState,
+            telemetry = snapshot.telemetry,
+            speed = TelemetryParser.displaySpeed(snapshot.telemetry.speedRaw, mph),
+            odometer = TelemetryParser.displayDistance(snapshot.telemetry.odometerRaw, mph),
+            trip = TelemetryParser.displayDistance(snapshot.telemetry.tripRaw, mph),
+            sessionElapsedMs = sessionTrackers[mac]?.elapsedMs(System.currentTimeMillis()) ?: 0L,
+            batteryEstimateLabel = drain?.estimate?.label ?: "Est. —",
+            lowBattery = (snapshot.telemetry.batteryPercent ?: 100) <= 20,
+            stats = statsStore.get(mac),
+        )
     }
 
     private fun persistFavourites(next: List<RgbColour>) {
@@ -636,7 +723,10 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun applyLightsKeepingSceneStopped() {
-        val lights = local.value.lights
+        sendLights(local.value.lights)
+    }
+
+    private fun sendLights(lights: LightsUi) {
         ble.setLights(lights.mode, lights.time, lights.red, lights.green, lights.blue)
     }
 
@@ -665,9 +755,4 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
         vibrator.vibrate(VibrationEffect.createOneShot(180, VibrationEffect.DEFAULT_AMPLITUDE))
     }
 
-    private data class RideSnapshot(
-        val link: LinkState,
-        val telemetry: BoardTelemetry,
-        val mac: String?,
-    )
 }

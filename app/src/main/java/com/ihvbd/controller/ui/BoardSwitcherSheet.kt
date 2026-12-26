@@ -43,10 +43,17 @@ fun BoardSwitcherSheet(state: HoverUiState, viewModel: HoverboardViewModel) {
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-            Text("Saved boards", style = MaterialTheme.typography.headlineSmall)
+            Text("Boards", style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(8.dp))
             if (state.savedBoards.isEmpty()) {
                 Text("No saved boards yet. Scan to add Jack's or Charlie's board.", color = Mute)
+            }
+            if (state.savedBoards.isNotEmpty()) {
+                Button(
+                    onClick = viewModel::connectAllSaved,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Connect All") }
+                Spacer(Modifier.height(8.dp))
             }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(state.savedBoards, key = { it.mac }) { board ->
@@ -70,7 +77,7 @@ private fun SavedBoardRow(
     state: HoverUiState,
     viewModel: HoverboardViewModel,
 ) {
-    val active = state.connectedMac.equals(board.mac, ignoreCase = true)
+    val active = state.liveBoards.any { it.mac.equals(board.mac, ignoreCase = true) }
     val editing = state.editingMac.equals(board.mac, ignoreCase = true)
     Column(
         modifier = Modifier
@@ -80,7 +87,7 @@ private fun SavedBoardRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { viewModel.connectSaved(board) },
+                .clickable { viewModel.toggleSavedBoard(board) },
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -92,7 +99,7 @@ private fun SavedBoardRow(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            Text(if (active) "Connected" else "Connect", color = if (active) Cyan else Mute)
+            Text(if (active) "Disconnect" else "Connect", color = if (active) Cyan else Mute)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton(onClick = { viewModel.startNicknameEdit(board) }) { Text("Rename") }

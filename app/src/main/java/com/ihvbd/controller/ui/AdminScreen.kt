@@ -95,6 +95,29 @@ fun AdminScreen(
             }
         }
 
+        if (state.liveBoards.size >= 2) {
+            AdminCard {
+                Text("Target Board", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    state.liveBoards.take(2).forEach { board ->
+                        FilterChip(
+                            selected = state.adminTargetMac.equals(board.mac, ignoreCase = true),
+                            onClick = { viewModel.setAdminTarget(board.mac) },
+                            label = { Text(board.nickname) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                val target = state.liveBoards.firstOrNull { it.mac.equals(state.adminTargetMac, ignoreCase = true) }
+                if (target != null) {
+                    Text("${target.nickname} · ${target.mac}", color = Mute, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
         AdminCard {
             Text("App Preferences", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Row(

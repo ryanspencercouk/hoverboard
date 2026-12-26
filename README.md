@@ -1,6 +1,6 @@
 # Hoverboard
 
-Native Android BLE controller for the `ihvbd01` hoverboard. Version **1.3.0** (`versionCode` 9) replaces the stock iHoverboard 1.0.1 app with a local GATT client: no maps, ride tracking, accounts, ads, or network backend.
+Native Android BLE controller for the `ihvbd01` hoverboard. Version **1.4.0** (`versionCode` 10) replaces the stock iHoverboard 1.0.1 app with a local GATT client: no maps, ride tracking, accounts, ads, or network backend.
 
 The launcher name is **Hoverboard**. The application id stays `com.ihvbd.controller`, so this build updates in place over earlier sideloaded versions.
 
@@ -8,7 +8,7 @@ The launcher name is **Hoverboard**. The application id stays `com.ihvbd.control
 
 ## Screenshots
 
-These images are **simulated UI previews** of earlier compact Compose screens. They are not photographs of a phone or a live board. v1.3.0 uses two kid-facing tabs, Dashboard and Lights, and moves riding controls into Admin.
+These images are **simulated UI previews** of earlier compact Compose screens. They are not photographs of a phone or a live board. v1.4.0 keeps the two kid-facing tabs and can show Jack's Board and Charlie's Board at the same time.
 
 <p align="center">
   <img src="docs/screenshots/dashboard.png" alt="Dashboard preview" width="180" />
@@ -24,6 +24,9 @@ These images are **simulated UI previews** of earlier compact Compose screens. T
 ## Features
 
 - Two compact kid-facing tabs, Dashboard and Lights, that stay on one phone screen
+- Simultaneous connections to Jack's Board and Charlie's Board, each with its own GATT session, telemetry, and high scores
+- Dashboard switches to a dual-board split view when both boards are live
+- Lights can target Both boards or one nickname, including synced Rainbow / Police / Festive / Sunset scenes
 - Dashboard is a read-only riding display: live speed, battery, remaining-time estimate, odometer, trip, session time, and high scores
 - Subtle Admin button on Dashboard, protected by the optional 4-digit Parent PIN
 - Saved boards for Jack's and Charlie's hoverboards, with nickname, advertised name, MAC, and per-MAC Keystore password
@@ -44,7 +47,7 @@ These images are **simulated UI previews** of earlier compact Compose screens. T
 
 ## Compared with the stock iHoverboard app
 
-| | Stock iHoverboard 1.0.1 | Hoverboard 1.3.0 |
+| | Stock iHoverboard 1.0.1 | Hoverboard 1.4.0 |
 | --- | --- | --- |
 | Network | HTTP backend, accounts, ride upload | None. Cleartext traffic is disabled |
 | Location / maps | GPS ride tracking | No location permission on Android 12+; legacy scan location is capped at API 30 |
@@ -92,8 +95,8 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk` and sign
 `.github/workflows/release.yml` runs on `v*` tag pushes and `workflow_dispatch`. It sets up JDK 17, accepts the runner Android SDK licenses with `sdkmanager`, installs platform 35 and build-tools 35.0.0, runs `./gradlew test` and `./gradlew assembleDebug`, renames the APK to `Hoverboard-<version>.apk`, and creates or updates the GitHub Release with generated notes.
 
 ```bash
-git tag v1.3.0
-git push origin v1.3.0
+git tag v1.4.0
+git push origin v1.4.0
 ```
 
 ## Architecture

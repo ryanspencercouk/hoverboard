@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ihvbd.controller.HoverUiState
 import com.ihvbd.controller.HoverboardViewModel
+import com.ihvbd.controller.LiveBoardUi
 import com.ihvbd.controller.ble.LinkState
 import com.ihvbd.controller.data.BoardStatsCodec
 import com.ihvbd.controller.protocol.TelemetryParser
@@ -58,43 +59,130 @@ fun DashboardScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         DashboardHeader(state, viewModel)
-        if (state.lowBatteryVisible) {
-            LowBatteryBanner(
+        if (state.liveBoards.size >= 2) {
+            DualBoardDashboard(state, unit, distUnit, viewModel::openBoardStats, Modifier.weight(1f))
+        } else {
+            if (state.lowBatteryVisible) {
+                LowBatteryBanner(
+                    battery = state.telemetry.batteryPercent,
+                    onDismiss = viewModel::dismissLowBattery,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Panel),
+                contentAlignment = Alignment.Center,
+            ) {
+                SpeedGauge(
+                    speed = state.speed,
+                    unit = unit,
+                    size = if (wide) 260.dp else 220.dp,
+                )
+            }
+            BatteryCard(
                 battery = state.telemetry.batteryPercent,
-                onDismiss = viewModel::dismissLowBattery,
+                estimateLabel = state.batteryEstimateLabel,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                DistanceCard("Odometer", "%.1f %s".format(state.odometer, distUnit), Modifier.weight(1f))
+                DistanceCard("Trip", "%.1f %s".format(state.trip, distUnit), Modifier.weight(1f))
+            }
+            StatsStrip(
+                topSpeed = TelemetryParser.displaySpeed(state.activeBoardStats.topSpeedRaw, state.displayMph),
+                unit = unit,
+                sessionLabel = BoardStatsCodec.formatSessionTime(state.sessionElapsedMs),
+                onOpen = viewModel::openBoardStats,
             )
         }
-        Box(
+    }
+}
+
+@Composable
+private fun DualBoardDashboard(
+    state: HoverUiState,
+    unit: String,
+    distUnit: String,
+    onOpenStats: () -> Unit,
+    modifier: Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        state.liveBoards.take(2).forEach { board ->
+            DualBoardCard(board, unit, distUnit, state.displayMph, onOpenStats, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun DualBoardCard(
+    board: LiveBoardUi,
+    unit: String,
+    distUnit: String,
+    mph: Boolean,
+    onOpenStats: () -> Unit,
+    modifier: Modifier,
+) {
+    val battery = board.telemetry.batteryPercent
+    val batteryColor = when {
+        battery == null -> Mute
+        battery <= 20 -> if (battery <= 15) Rose else Amber
+        battery <= 35 -> Amber
+        else -> Mint
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (board.lowBattery) Amber.copy(alpha = 0.12f) else Panel)
+            .clickable(onClick = onOpenStats)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(board.nickname, color = Cyan, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                if (battery == null) "—" else "$battery%",
+                color = batteryColor,
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+        Text(
+            "%.1f %s".format(board.speed, unit),
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(board.batteryEstimateLabel, color = Mute, style = MaterialTheme.typography.labelSmall)
+        LinearProgressIndicator(
+            progress = { (battery ?: 0) / 100f },
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .clip(RoundedCornerShape(24.dp))
-                .background(Panel),
-            contentAlignment = Alignment.Center,
-        ) {
-            SpeedGauge(
-                speed = state.speed,
-                unit = unit,
-                size = if (wide) 260.dp else 220.dp,
+                .height(6.dp)
+                .clip(RoundedCornerShape(6.dp)),
+            color = batteryColor,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Trip %.1f %s".format(board.trip, distUnit), color = Mute, style = MaterialTheme.typography.labelMedium)
+            Text("Odo %.1f %s".format(board.odometer, distUnit), color = Mute, style = MaterialTheme.typography.labelMedium)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(
+                "Session ${BoardStatsCodec.formatSessionTime(board.sessionElapsedMs)}",
+                style = MaterialTheme.typography.labelMedium,
+            )
+            Text(
+                "Top %.1f %s".format(TelemetryParser.displaySpeed(board.stats.topSpeedRaw, mph), unit),
+                style = MaterialTheme.typography.labelMedium,
             )
         }
-        BatteryCard(
-            battery = state.telemetry.batteryPercent,
-            estimateLabel = state.batteryEstimateLabel,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            DistanceCard("Odometer", "%.1f %s".format(state.odometer, distUnit), Modifier.weight(1f))
-            DistanceCard("Trip", "%.1f %s".format(state.trip, distUnit), Modifier.weight(1f))
-        }
-        StatsStrip(
-            topSpeed = TelemetryParser.displaySpeed(state.activeBoardStats.topSpeedRaw, state.displayMph),
-            unit = unit,
-            sessionLabel = BoardStatsCodec.formatSessionTime(state.sessionElapsedMs),
-            onOpen = viewModel::openBoardStats,
-        )
     }
 }
 
@@ -117,19 +205,15 @@ private fun DashboardHeader(state: HoverUiState, viewModel: HoverboardViewModel)
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             )
         }
-        StatusPill(state.linkState, compactStatus(state))
-        Spacer(Modifier.width(4.dp))
-        if (state.linkState == LinkState.CONNECTED) {
-            IconButton(onClick = viewModel::disconnect) {
-                Icon(Icons.Outlined.LinkOff, contentDescription = "Disconnect")
-            }
-        } else {
+        if (state.liveBoards.isEmpty()) {
             IconButton(onClick = viewModel::openBoardSwitcher) {
                 Icon(Icons.AutoMirrored.Outlined.BluetoothSearching, contentDescription = "Boards")
             }
             IconButton(onClick = viewModel::reconnect) {
                 Icon(Icons.Outlined.Refresh, contentDescription = "Reconnect")
             }
+        } else {
+            StatusPill(state.linkState, compactStatus(state))
         }
         IconButton(onClick = viewModel::openAdmin) {
             Icon(Icons.Outlined.AdminPanelSettings, contentDescription = "Admin")
