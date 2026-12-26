@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ihvbd.controller.HoverUiState
 import com.ihvbd.controller.HoverboardViewModel
+import com.ihvbd.controller.ble.LightsRouter
 import com.ihvbd.controller.ble.LinkState
 import com.ihvbd.controller.data.FavouriteColours
 import com.ihvbd.controller.protocol.LedScene
@@ -55,7 +56,7 @@ private val Swatches = listOf(
 fun LightsScreen(state: HoverUiState, viewModel: HoverboardViewModel) {
     val lights = state.lights
     val preview = Color(lights.red, lights.green, lights.blue)
-    val connected = state.linkState == LinkState.CONNECTED
+    val connected = state.liveBoards.isNotEmpty() || state.linkState == LinkState.CONNECTED
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -63,6 +64,28 @@ fun LightsScreen(state: HoverUiState, viewModel: HoverboardViewModel) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text("Lights", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+
+        if (state.liveBoards.size >= 2) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FilterChip(
+                    selected = state.lightsTarget == LightsRouter.BOTH,
+                    onClick = { viewModel.setLightsTarget(LightsRouter.BOTH) },
+                    label = { Text("Both") },
+                    modifier = Modifier.weight(1f),
+                )
+                state.liveBoards.take(2).forEach { board ->
+                    FilterChip(
+                        selected = state.lightsTarget.equals(board.mac, ignoreCase = true),
+                        onClick = { viewModel.setLightsTarget(board.mac) },
+                        label = { Text(board.nickname) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
 
         Box(
             modifier = Modifier

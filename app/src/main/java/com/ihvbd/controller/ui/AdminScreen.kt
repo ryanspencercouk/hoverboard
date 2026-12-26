@@ -1,9 +1,11 @@
 package com.ihvbd.controller.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -15,11 +17,13 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,9 +36,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.ihvbd.controller.BuildConfig
 import com.ihvbd.controller.HoverUiState
 import com.ihvbd.controller.HoverboardViewModel
 import com.ihvbd.controller.ble.LinkState
+import com.ihvbd.controller.protocol.Gear
+import com.ihvbd.controller.protocol.RidingPreset
+import com.ihvbd.controller.protocol.SlowDown
+import com.ihvbd.controller.protocol.TuningPolicy
+import com.ihvbd.controller.ui.theme.Amber
 import com.ihvbd.controller.ui.theme.Mint
 import com.ihvbd.controller.ui.theme.Mute
 import com.ihvbd.controller.ui.theme.Panel
@@ -56,6 +66,7 @@ fun AdminScreen(
     val connected = state.linkState == LinkState.CONNECTED
     var confirm by remember { mutableStateOf<AdminConfirm?>(null) }
     var pinMessage by remember { mutableStateOf<String?>(null) }
+    val gear = state.telemetry.gear ?: Gear.BEGINNER
 
     Column(
         modifier = Modifier
@@ -71,7 +82,12 @@ fun AdminScreen(
             IconButton(onClick = viewModel::closeAdmin) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
             }
-            Text("Admin", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(
+                "Admin",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
             if (state.pinEnabled) {
                 IconButton(onClick = viewModel::lockParent) {
                     Icon(Icons.Outlined.Lock, contentDescription = "Lock Admin")
@@ -79,11 +95,64 @@ fun AdminScreen(
             }
         }
 
+        if (state.liveBoards.size >= 2) {
+            AdminCard {
+                Text("Target Board", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    state.liveBoards.take(2).forEach { board ->
+                        FilterChip(
+                            selected = state.adminTargetMac.equals(board.mac, ignoreCase = true),
+                            onClick = { viewModel.setAdminTarget(board.mac) },
+                            label = { Text(board.nickname) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                val target = state.liveBoards.firstOrNull { it.mac.equals(state.adminTargetMac, ignoreCase = true) }
+                if (target != null) {
+                    Text("${target.nickname} · ${target.mac}", color = Mute, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
         AdminCard {
+            Text("App Preferences", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("Units")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = !state.displayMph,
+                        onClick = { viewModel.setUnits(false) },
+                        enabled = connected,
+                        label = { Text("km/h") },
+                    )
+                    FilterChip(
+                        selected = state.displayMph,
+                        onClick = { viewModel.setUnits(true) },
+                        enabled = connected,
+                        label = { Text("mph") },
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("Auto-reconnect")
+                Switch(checked = state.autoReconnect, onCheckedChange = viewModel::setAutoReconnect)
+            }
             Text("Parent PIN", color = Mute)
             Text(
                 if (state.pinEnabled) {
-                    "Tuning and Admin ask for this 4-digit PIN. Dashboard and Lights stay open."
+                    "Admin asks for this 4-digit PIN. Dashboard and Lights stay open."
                 } else {
                     "Off until you set a 4-digit PIN. Kids can keep using Dashboard and Lights."
                 },
@@ -129,6 +198,95 @@ fun AdminScreen(
         }
 
         AdminCard {
+            Text("Board Controls", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column {
+                    Text("Power", color = Mute, style = MaterialTheme.typography.labelMedium)
+                    Text(if (state.telemetry.poweredOn == true) "On" else "Standby")
+                }
+                Switch(
+                    checked = state.telemetry.poweredOn == true,
+                    onCheckedChange = { viewModel.toggleStandby() },
+                    enabled = connected,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Gear.entries.forEach { option ->
+                    FilterChip(
+                        selected = gear == option,
+                        onClick = { viewModel.setGear(option) },
+                        enabled = connected,
+                        label = { Text(option.label) },
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                RidingPreset.entries.forEach { preset ->
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.applyPreset(preset) },
+                        enabled = connected,
+                        label = { Text(preset.label) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            Text(
+                SlowDown.LABEL,
+                color = if (connected) Amber else Mute,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Amber.copy(alpha = if (connected) 0.22f else 0.10f))
+                    .clickable(enabled = connected, onClick = viewModel::slowDown)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
+
+        AdminCard {
+            Text("Experimental Tuning", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                "Some ihvbd01 motor controllers ignore these speed, power, and steering limits.",
+                color = Mute,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            CompactTuneSlider(
+                title = "Max speed",
+                value = state.telemetry.maxSpeed ?: 0,
+                range = 0..9,
+                enabled = TuningPolicy.maxSpeedSliderEnabled(connected),
+                mph = state.displayMph,
+                hint = "Tilt-back warning, not a hard brake",
+                onChange = viewModel::setMaxSpeed,
+            )
+            CompactTuneSlider(
+                title = "Power intensity",
+                value = state.telemetry.powerIntensity ?: 0,
+                range = 0..6,
+                enabled = connected,
+                mph = state.displayMph,
+                onChange = viewModel::setPower,
+            )
+            CompactTuneSlider(
+                title = "Steering sensitivity",
+                value = state.telemetry.steeringSensitivity ?: 1,
+                range = 0..10,
+                enabled = connected,
+                mph = state.displayMph,
+                onChange = viewModel::setSteering,
+            )
+        }
+
+        AdminCard {
+            Text("Board Security & Identity", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text("Board rename", color = Mute)
             OutlinedTextField(
                 value = state.renameDraft,
@@ -141,9 +299,6 @@ fun AdminScreen(
                 onClick = { viewModel.renameBoard(state.renameDraft) },
                 enabled = connected && state.renameDraft.isNotBlank(),
             ) { Text("Rename board") }
-        }
-
-        AdminCard {
             Text("Change board password", color = Mute)
             OutlinedTextField(
                 value = state.boardPasswordDraft,
@@ -156,9 +311,6 @@ fun AdminScreen(
                 onClick = { confirm = AdminConfirm.BOARD_PASSWORD },
                 enabled = connected && state.boardPasswordDraft.length == 6,
             ) { Text("Update password") }
-        }
-
-        AdminCard {
             Text("Lock password", color = Mute)
             OutlinedTextField(
                 value = state.lockPasswordDraft,
@@ -192,6 +344,7 @@ fun AdminScreen(
         }
 
         AdminCard {
+            Text("Diagnostics", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text("Self-check", color = Mute)
             Text("Starts the board diagnostic stream and decodes AA A3 frames into component rows.")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -226,6 +379,16 @@ fun AdminScreen(
         }
 
         DiagnosticsPanel(state, viewModel, onUserMessage)
+
+        Spacer(Modifier.padding(top = 4.dp))
+        Text(
+            "Hoverboard v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+            color = Mute,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 12.dp),
+        )
     }
 
     confirm?.let { action ->
@@ -237,7 +400,7 @@ fun AdminScreen(
             AdminConfirm.LOCK_CHANGE -> "Change lock password?" to
                 "This replaces the current lock code on the board."
             AdminConfirm.PIN_DISABLE -> "Disable Parent PIN?" to
-                "Tuning and Admin will open without a PIN."
+                "Admin will open without a PIN."
         }
         AlertDialog(
             onDismissRequest = { confirm = null },

@@ -65,11 +65,9 @@ fun BoardStatsSheet(state: HoverUiState, viewModel: HoverboardViewModel) {
                     unit = unit,
                     distUnit = distUnit,
                     mph = state.displayMph,
-                    sessionLabel = if (state.connectedMac.equals(board.mac, ignoreCase = true)) {
-                        BoardStatsCodec.formatSessionTime(state.sessionElapsedMs)
-                    } else {
-                        "—"
-                    },
+                    sessionLabel = state.liveBoards.firstOrNull { it.mac.equals(board.mac, ignoreCase = true) }?.let {
+                        BoardStatsCodec.formatSessionTime(it.sessionElapsedMs)
+                    } ?: "—",
                     onReset = { viewModel.resetBoardStats(board.mac) },
                 )
                 Spacer(Modifier.height(12.dp))

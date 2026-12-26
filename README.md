@@ -1,6 +1,6 @@
 # Hoverboard
 
-Native Android BLE controller for the `ihvbd01` hoverboard. Version **1.2.0** (`versionCode` 7) replaces the stock iHoverboard 1.0.1 app with a local GATT client: no maps, ride tracking, accounts, ads, or network backend.
+Native Android BLE controller for the `ihvbd01` hoverboard. Version **1.4.0** (`versionCode` 10) replaces the stock iHoverboard 1.0.1 app with a local GATT client: no maps, ride tracking, accounts, ads, or network backend.
 
 The launcher name is **Hoverboard**. The application id stays `com.ihvbd.controller`, so this build updates in place over earlier sideloaded versions.
 
@@ -8,31 +8,36 @@ The launcher name is **Hoverboard**. The application id stays `com.ihvbd.control
 
 ## Screenshots
 
-These images are **simulated UI previews** of the compact Compose screens. They are not photographs of a phone or a live board.
+These images are **simulated UI previews** of earlier compact Compose screens. They are not photographs of a phone or a live board. v1.4.0 keeps the two kid-facing tabs and can show Jack's Board and Charlie's Board at the same time.
 
 <p align="center">
   <img src="docs/screenshots/dashboard.png" alt="Dashboard preview" width="180" />
   <img src="docs/screenshots/lights.png" alt="Lights preview" width="180" />
-  <img src="docs/screenshots/tuning.png" alt="Tuning preview" width="180" />
   <img src="docs/screenshots/admin.png" alt="Admin preview" width="180" />
   <img src="docs/screenshots/board-switcher.png" alt="Board switcher preview" width="180" />
 </p>
 
-| Dashboard | Lights | Tuning | Admin | Board switcher |
-| --- | --- | --- | --- | --- |
-| Jack's Board, battery estimate, top speed, session time, Slow Down | RGB preview, scenes, favourite colours, sliders, light modes | Indoor / Balanced / Outdoor presets, speed, power, steering | Parent PIN, rename, passwords, self-check, decoded telemetry | Jack's Board connected, Charlie's Board saved |
+| Dashboard | Lights | Admin | Board switcher |
+| --- | --- | --- | --- |
+| Read-only ride display: speed, battery estimate, odometer, trip, session time, top speed | RGB preview, scenes, favourite colours, sliders, light modes | Units, PIN, power, gear, presets, Slow Down, experimental tuning, security, diagnostics | Jack's Board connected, Charlie's Board saved |
 
 ## Features
 
-- Compact Dashboard, Lights, and Tuning tabs that stay on one phone screen
+- Two compact kid-facing tabs, Dashboard and Lights, that stay on one phone screen
+- Simultaneous connections to Jack's Board and Charlie's Board, each with its own GATT session, telemetry, and high scores
+- Dashboard switches to a dual-board split view when both boards are live
+- Lights can target Both boards or one nickname, including synced Rainbow / Police / Festive / Sunset scenes
+- Dashboard is a read-only riding display: live speed, battery, remaining-time estimate, odometer, trip, session time, and high scores
+- Subtle Admin button on Dashboard, protected by the optional 4-digit Parent PIN
 - Saved boards for Jack's and Charlie's hoverboards, with nickname, advertised name, MAC, and per-MAC Keystore password
 - Per-board high scores keyed by MAC: top speed, longest ride, total sessions, plus live session time
 - Dashboard stats strip that opens a Board Stats sheet with Jack's Board vs Charlie's Board scores and a per-board reset
 - Battery remaining-time estimate after a 2% drop over at least 2 minutes, counted down to a 10% reserve
-- One-tap **Slow Down** on Dashboard: Beginner gear, max speed 0, power 2, steering 4
 - App-driven LED scenes on Lights: Rainbow, Police, Festive, and Sunset, plus up to 4 saved favourite colours
-- One-tap Indoor, Balanced, and Outdoor riding presets
-- Optional 4-digit parent PIN for Tuning and Admin; Dashboard and Lights stay open
+- Admin holds units, auto-reconnect, Parent PIN, power, gear, Indoor / Balanced / Outdoor presets, Slow Down, and experimental tuning sliders
+- BLE notification watchdog waits 8 seconds before dropping a quiet link
+- Admin footer shows the installed `Hoverboard vX.Y.Z (versionCode)` string
+- Optional 4-digit parent PIN for Admin; Dashboard and Lights stay open
 - Low-battery vibration and a dismissible Dashboard banner at 20% or below
 - Human-readable `AA A3` self-check rows and decoded telemetry in Admin
 - Mutual-auth handshake ported from the stock app, default password `000000`
@@ -42,14 +47,14 @@ These images are **simulated UI previews** of the compact Compose screens. They 
 
 ## Compared with the stock iHoverboard app
 
-| | Stock iHoverboard 1.0.1 | Hoverboard 1.2.0 |
+| | Stock iHoverboard 1.0.1 | Hoverboard 1.4.0 |
 | --- | --- | --- |
 | Network | HTTP backend, accounts, ride upload | None. Cleartext traffic is disabled |
 | Location / maps | GPS ride tracking | No location permission on Android 12+; legacy scan location is capped at API 30 |
 | Extra permissions | Camera, microphone, storage, ads / Facebook SDKs | BLE scan/connect, plus normal `VIBRATE` for the low-battery alert |
 | Password storage | App preferences | Per-MAC Android Keystore AES-GCM |
 | BLE stack | Stock service wrapper | Serialized GATT queue, CCCD notify, write-type matching |
-| UI | Multi-screen stock flow | Three compact tabs plus a separate Admin screen |
+| UI | Multi-screen stock flow | Two compact kid tabs plus a PIN-gated Admin screen |
 | Backup | Typical consumer app defaults | `allowBackup=false` |
 
 ## Install
@@ -69,8 +74,8 @@ A parent account can approve the sideload:
 1. On the child phone, open the APK. Family Link should prompt for parent approval.
 2. Approve the install from the parent device.
 3. After install, leave Bluetooth permission allowed so the child can use Dashboard and Lights.
-4. Optional: set a Parent PIN in Admin so Tuning and Admin stay locked.
-5. Use **Slow Down** on Dashboard if the kids are going too fast indoors. It stays available while Tuning is PIN-locked.
+4. Optional: set a Parent PIN in Admin so Admin stays locked.
+5. Riding controls, including **Slow Down**, live in Admin.
 
 If Family Link blocks unknown sources, install once from the parent phone's approval flow rather than disabling supervision.
 
@@ -90,8 +95,8 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk` and sign
 `.github/workflows/release.yml` runs on `v*` tag pushes and `workflow_dispatch`. It sets up JDK 17, accepts the runner Android SDK licenses with `sdkmanager`, installs platform 35 and build-tools 35.0.0, runs `./gradlew test` and `./gradlew assembleDebug`, renames the APK to `Hoverboard-<version>.apk`, and creates or updates the GitHub Release with generated notes.
 
 ```bash
-git tag v1.2.0
-git push origin v1.2.0
+git tag v1.4.0
+git push origin v1.4.0
 ```
 
 ## Architecture
@@ -99,7 +104,7 @@ git push origin v1.2.0
 - `protocol/` — UUIDs, scan matching, stock encryption, mutual auth, command builders, checksums, telemetry, self-check, presets, Slow Down, battery drain estimate, LED scenes
 - `ble/` — scan, GATT queue, handshake, reconnect, diagnostics export
 - `data/` — Keystore passwords and PIN, saved board profiles, per-MAC stats, favourite colours, app preferences
-- `ui/` — Jetpack Compose Material 3 screens for Dashboard, Lights, Tuning, Admin, scanner, board switcher, and board stats
+- `ui/` — Jetpack Compose Material 3 screens for Dashboard, Lights, Admin, scanner, board switcher, and board stats
 
 Connection flow: scan → GATT connect → notify → mutual auth → `CODE=` → `GETDEVID` / units / lights query → live `F1`–`F7` telemetry.
 
@@ -109,7 +114,9 @@ See [docs/PROTOCOL.md](docs/PROTOCOL.md) for frame layouts, checksums, the `F6` 
 
 - Default board password is `000000`. Change it in Admin if the board is shared.
 - Parent PIN is off until a parent sets one.
-- Max speed stays locked in Beginner gear.
+- Dashboard is read-only for riding. Power, gear, presets, Slow Down, and tuning live in Admin.
+- Some `ihvbd01` motor controllers ignore speed, power, and steering limits. Treat those Admin sliders as experimental.
+- Max speed can be adjusted in Beginner gear. It sets the board's tilt-back/warning threshold, not a hard brake.
 - **Slow Down** immediately queues Beginner gear, max speed 0, power 2, and steering 4.
 - Low-battery alert fires once per connection until the reported battery rises above 25% or the board reconnects.
 - Battery ride-time is an estimate from observed drain and stops at a 10% reserve. It shows `Est. —` until the board has dropped at least 2% over 2 minutes.
