@@ -1,6 +1,6 @@
 # Hoverboard
 
-Native Android BLE controller for the `ihvbd01` hoverboard. Version **1.4.0** (`versionCode` 10) replaces the stock iHoverboard 1.0.1 app with a local GATT client: no maps, ride tracking, accounts, ads, or network backend.
+Native Android BLE controller for the `ihvbd01` hoverboard. Version **1.5.0** (`versionCode` 11) replaces the stock iHoverboard 1.0.1 app with a local GATT client: no maps, ride tracking, accounts, ads, or ride-upload backend. The app can check public GitHub Releases over HTTPS for updates.
 
 The launcher name is **Hoverboard**. The application id stays `com.ihvbd.controller`, so this build updates in place over earlier sideloaded versions.
 
@@ -44,14 +44,15 @@ These images are **simulated UI previews** of earlier compact Compose screens. T
 - Serialized GATT writes, write-type matching, 200 ms control spacing, and F6 confirmation hold
 - BLE diagnostics log with copy, save, and export
 - GitHub Actions auto-release on `v*` tags, attaching `Hoverboard-<version>.apk`
+- In-app updater checks `https://api.github.com/repos/ryanspencercouk/hoverboard/releases/latest` and can download/install a newer APK
 
 ## Compared with the stock iHoverboard app
 
-| | Stock iHoverboard 1.0.1 | Hoverboard 1.4.0 |
+| | Stock iHoverboard 1.0.1 | Hoverboard 1.5.0 |
 | --- | --- | --- |
-| Network | HTTP backend, accounts, ride upload | None. Cleartext traffic is disabled |
+| Network | HTTP backend, accounts, ride upload | HTTPS GitHub Releases check only. Cleartext traffic is disabled |
 | Location / maps | GPS ride tracking | No location permission on Android 12+; legacy scan location is capped at API 30 |
-| Extra permissions | Camera, microphone, storage, ads / Facebook SDKs | BLE scan/connect, plus normal `VIBRATE` for the low-battery alert |
+| Extra permissions | Camera, microphone, storage, ads / Facebook SDKs | BLE scan/connect, `VIBRATE`, `INTERNET`, and `REQUEST_INSTALL_PACKAGES` for the in-app updater |
 | Password storage | App preferences | Per-MAC Android Keystore AES-GCM |
 | BLE stack | Stock service wrapper | Serialized GATT queue, CCCD notify, write-type matching |
 | UI | Multi-screen stock flow | Two compact kid tabs plus a PIN-gated Admin screen |
@@ -92,11 +93,20 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk` and sign
 
 ## Auto-release
 
-`.github/workflows/release.yml` runs on `v*` tag pushes and `workflow_dispatch`. It sets up JDK 17, accepts the runner Android SDK licenses with `sdkmanager`, installs platform 35 and build-tools 35.0.0, runs `./gradlew test` and `./gradlew assembleDebug`, renames the APK to `Hoverboard-<version>.apk`, and creates or updates the GitHub Release with generated notes.
+`.github/workflows/release.yml` runs on `v*` tag pushes and `workflow_dispatch`. It sets up JDK 17, accepts the runner Android SDK licenses with `sdkmanager`, installs platform 35 and build-tools 35.0.0, runs `./gradlew test`, builds an APK, renames it to `Hoverboard-<version>.apk`, and creates or updates the GitHub Release with generated notes.
+
+If `SIGNING_KEYSTORE_BASE64` is set, the workflow decodes that keystore and runs `./gradlew assembleRelease` with:
+
+- `SIGNING_KEYSTORE_BASE64`
+- `SIGNING_KEYSTORE_PASSWORD`
+- `SIGNING_KEY_ALIAS`
+- `SIGNING_KEY_PASSWORD`
+
+Never commit a keystore or those secret values. If the secrets are empty, the workflow falls back to `./gradlew assembleDebug`.
 
 ```bash
-git tag v1.4.0
-git push origin v1.4.0
+git tag v1.5.0
+git push origin v1.5.0
 ```
 
 ## Architecture
@@ -105,6 +115,7 @@ git push origin v1.4.0
 - `ble/` — scan, GATT queue, handshake, reconnect, diagnostics export
 - `data/` — Keystore passwords and PIN, saved board profiles, per-MAC stats, favourite colours, app preferences
 - `ui/` — Jetpack Compose Material 3 screens for Dashboard, Lights, Admin, scanner, board switcher, and board stats
+- `update/` — GitHub Releases check, APK download, and install helper
 
 Connection flow: scan → GATT connect → notify → mutual auth → `CODE=` → `GETDEVID` / units / lights query → live `F1`–`F7` telemetry.
 

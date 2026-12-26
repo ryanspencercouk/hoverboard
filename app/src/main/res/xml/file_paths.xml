@@ -3,4 +3,7 @@
     <cache-path
         name="ble_logs"
         path="." />
+    <cache-path
+        name="updates"
+        path="updates/" />
 </paths>

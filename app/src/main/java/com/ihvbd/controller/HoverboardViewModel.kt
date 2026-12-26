@@ -30,6 +30,11 @@ import com.ihvbd.controller.protocol.PinLock
 import com.ihvbd.controller.protocol.RgbColour
 import com.ihvbd.controller.protocol.RidingPreset
 import com.ihvbd.controller.protocol.TelemetryParser
+import com.ihvbd.controller.update.AppUpdater
+import com.ihvbd.controller.update.GithubRelease
+import com.ihvbd.controller.update.InstallResult
+import com.ihvbd.controller.update.ReleaseParser
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +45,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class LiveBoardUi(
     val mac: String,
@@ -120,6 +126,14 @@ data class HoverUiState(
     val liveBoards: List<LiveBoardUi> = emptyList(),
     val adminTargetMac: String? = null,
     val lightsTarget: String = LightsRouter.BOTH,
+    val availableUpdate: GithubRelease? = null,
+    val updateBannerVisible: Boolean = false,
+    val updateDialogVisible: Boolean = false,
+    val updateDownloading: Boolean = false,
+    val updateProgress: Float = 0f,
+    val updateStatus: String? = null,
+    val updateNeedsInstallPermission: Boolean = false,
+    val updateApkPath: String? = null,
 )
 
 enum class PinPadTarget { ADMIN }
@@ -136,6 +150,7 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
     private val drainEstimators = mutableMapOf<String, BatteryDrainEstimator>()
     private val sessionTrackers = mutableMapOf<String, RideSessionTracker>()
     private val scenePlayer = LedScenePlayer()
+    private val updater = AppUpdater(application)
     private var sceneJob: Job? = null
 
     private val local = MutableStateFlow(
@@ -238,6 +253,93 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
                 if (sessions.none { it.linkState == LinkState.CONNECTED }) stopScene()
             }
         }
+        checkForUpdates(force = false)
+    }
+
+    fun checkForUpdates(force: Boolean) {
+        viewModelScope.launch {
+            if (!force && !updater.shouldAutoCheck()) return@launch
+            local.update { it.copy(updateStatus = if (force) "Checking…" else it.updateStatus) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { updater.fetchLatest() }
+            }
+            updater.markChecked()
+            result.onSuccess { release ->
+                val newer = ReleaseParser.isNewerVersion(release.version, BuildConfig.VERSION_NAME)
+                val dismissed = updater.dismissedTag().equals(release.tagName, ignoreCase = true)
+                local.update {
+                    it.copy(
+                        availableUpdate = if (newer) release else null,
+                        updateBannerVisible = newer && !dismissed,
+                        updateStatus = when {
+                            newer -> "Update available: v${release.version}"
+                            force -> "Up to date (v${BuildConfig.VERSION_NAME})"
+                            else -> it.updateStatus
+                        },
+                    )
+                }
+            }.onFailure {
+                if (force) {
+                    local.update { state -> state.copy(updateStatus = "Couldn't reach GitHub") }
+                }
+            }
+        }
+    }
+
+    fun dismissUpdateBanner() {
+        local.value.availableUpdate?.tagName?.let(updater::dismissTag)
+        local.update { it.copy(updateBannerVisible = false) }
+    }
+
+    fun openUpdateDialog() {
+        local.update { it.copy(updateDialogVisible = true, updateNeedsInstallPermission = false) }
+    }
+
+    fun closeUpdateDialog() {
+        local.update { it.copy(updateDialogVisible = false, updateDownloading = false) }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val release = local.value.availableUpdate ?: return
+        if (!updater.canInstallPackages()) {
+            local.update { it.copy(updateNeedsInstallPermission = true) }
+            return
+        }
+        viewModelScope.launch {
+            local.update { it.copy(updateDownloading = true, updateProgress = 0f, updateNeedsInstallPermission = false) }
+            val downloaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    updater.downloadApk(release) { progress ->
+                        local.update { it.copy(updateProgress = progress) }
+                    }
+                }
+            }
+            downloaded.onSuccess { file ->
+                local.update { it.copy(updateDownloading = false, updateApkPath = file.absolutePath, updateProgress = 1f) }
+                when (val install = updater.installApk(file)) {
+                    InstallResult.Launched -> Unit
+                    InstallResult.NeedsUnknownSources -> local.update { it.copy(updateNeedsInstallPermission = true) }
+                    is InstallResult.Failed -> local.update { it.copy(updateStatus = install.message) }
+                }
+            }.onFailure {
+                local.update {
+                    it.copy(updateDownloading = false, updateStatus = "Couldn't download the update")
+                }
+            }
+        }
+    }
+
+    fun openUnknownSourcesSettings() {
+        getApplication<Application>().startActivity(updater.unknownSourcesIntent())
+    }
+
+    fun openUpdateOnGithub() {
+        val url = local.value.availableUpdate?.htmlUrl?.ifBlank { null }
+            ?: "https://github.com/ryanspencercouk/hoverboard/releases/latest"
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).apply {
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        getApplication<Application>().startActivity(intent)
     }
 
     fun onPermissionsResult(granted: Boolean) {

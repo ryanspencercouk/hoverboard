@@ -381,14 +381,30 @@ fun AdminScreen(
         DiagnosticsPanel(state, viewModel, onUserMessage)
 
         Spacer(Modifier.padding(top = 4.dp))
-        Text(
-            "Hoverboard v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-            color = Mute,
-            style = MaterialTheme.typography.bodySmall,
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 12.dp),
-        )
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Hoverboard v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                    color = Mute,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (state.updateStatus != null) {
+                    Text(state.updateStatus, color = Mute, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            TextButton(onClick = { viewModel.checkForUpdates(force = true) }) {
+                Text("Check for updates")
+            }
+            if (state.availableUpdate != null) {
+                TextButton(onClick = viewModel::openUpdateDialog) { Text("Update") }
+            }
+        }
     }
 
     confirm?.let { action ->

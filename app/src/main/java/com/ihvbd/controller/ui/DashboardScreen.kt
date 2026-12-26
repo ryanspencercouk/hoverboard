@@ -25,6 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +60,13 @@ fun DashboardScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         DashboardHeader(state, viewModel)
+        if (state.updateBannerVisible && state.availableUpdate != null) {
+            UpdateBanner(
+                version = state.availableUpdate.version,
+                onUpdate = viewModel::openUpdateDialog,
+                onDismiss = viewModel::dismissUpdateBanner,
+            )
+        }
         if (state.liveBoards.size >= 2) {
             DualBoardDashboard(state, unit, distUnit, viewModel::openBoardStats, Modifier.weight(1f))
         } else {
@@ -217,6 +225,33 @@ private fun DashboardHeader(state: HoverUiState, viewModel: HoverboardViewModel)
         }
         IconButton(onClick = viewModel::openAdmin) {
             Icon(Icons.Outlined.AdminPanelSettings, contentDescription = "Admin")
+        }
+    }
+}
+
+@Composable
+private fun UpdateBanner(
+    version: String,
+    onUpdate: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Cyan.copy(alpha = 0.16f))
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "Update v$version available",
+            color = Cyan,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onUpdate) { Text("Update") }
+        IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+            Icon(Icons.Outlined.Close, contentDescription = "Dismiss update", tint = Cyan)
         }
     }
 }
