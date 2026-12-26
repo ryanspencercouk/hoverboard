@@ -175,9 +175,36 @@ class BleBoardSession(
     }
 
     fun connect(name: String? = null, fromReconnect: Boolean = false) {
+        if (DualConnectPolicy.shouldIgnoreDuplicateConnect(_linkState.value)) {
+            if (name != null) _connectedName.value = name
+            return
+        }
         userDisconnect = false
         if (name != null) _connectedName.value = name
         scope.launch { connectInternal(fromReconnect) }
+    }
+
+    suspend fun connectAndWait(name: String? = null, fromReconnect: Boolean = false) {
+        if (DualConnectPolicy.shouldIgnoreDuplicateConnect(_linkState.value) &&
+            _linkState.value != LinkState.CONNECTED
+        ) {
+            waitUntilSettled()
+            return
+        }
+        if (_linkState.value == LinkState.CONNECTED) return
+        userDisconnect = false
+        if (name != null) _connectedName.value = name
+        connectInternal(fromReconnect)
+        waitUntilSettled()
+    }
+
+    private suspend fun waitUntilSettled() {
+        val deadline = System.currentTimeMillis() + 35_000
+        while (System.currentTimeMillis() < deadline) {
+            val state = _linkState.value
+            if (state == LinkState.CONNECTED || state == LinkState.DISCONNECTED) return
+            delay(150)
+        }
     }
 
     fun disconnect(userInitiated: Boolean = true) {

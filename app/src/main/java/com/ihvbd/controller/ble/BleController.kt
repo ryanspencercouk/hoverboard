@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 
 data class SessionSnapshot(
@@ -89,7 +91,9 @@ class BleController(
 
     private val found = ConcurrentHashMap<String, ScannedBoard>()
     private var scanning = false
+    private var scanPausedForConnect = false
     private var reconnectJob: Job? = null
+    private val connectQueueMutex = Mutex()
     private var focusedMac: String? = null
     var adminTargetMac: String? = null
         private set
@@ -114,6 +118,16 @@ class BleController(
 
     fun connectedMacs(): List<String> =
         sessions.values.filter { it.linkState.value == LinkState.CONNECTED }.map { it.mac }
+
+    fun scanningActive(): Boolean = scanning
+
+    private fun activeSessionCount(): Int =
+        DualConnectPolicy.activeCount(sessions.values.map { it.linkState.value })
+
+    private fun pruneDisconnectedSessions() {
+        // Keep failed/disconnected sessions so the UI can show Retry.
+        // MAX_SESSIONS counts only active CONNECTING/AUTHENTICATING/RECONNECTING/CONNECTED sessions.
+    }
 
     fun setAdminTarget(mac: String?) {
         adminTargetMac = mac?.uppercase()
@@ -162,33 +176,56 @@ class BleController(
         }
     }
 
-    fun connect(mac: String, name: String? = null) {
-        val key = mac.uppercase()
-        userDisconnected.remove(key)
-        reconnectJob?.cancel()
-        val existing = sessions[key]
-        if (existing != null) {
-            existing.connect(name)
-            publish()
-            return
+    fun connect(mac: String, name: String? = null, fromAutoReconnect: Boolean = false) {
+        if (DualConnectPolicy.shouldCancelReconnectJob(fromAutoReconnect)) {
+            reconnectJob?.cancel()
         }
-        if (sessions.size >= MAX_SESSIONS) {
-            _status.value = "Two boards are already connected"
-            return
-        }
-        val session = BleBoardSession(appContext, key, name, passwords, prefs, boards, this)
-        sessions[key] = session
-        focusedMac = focusedMac ?: key
-        adminTargetMac = adminTargetMac ?: key
-        session.connect(name)
-        publish()
+        scope.launch { connectSerialized(mac, name, fromAutoReconnect) }
     }
 
     fun connectAll(saved: List<Pair<String, String?>>) {
-        saved.take(MAX_SESSIONS).forEach { (mac, name) ->
-            if (sessions[mac.uppercase()]?.linkState?.value != LinkState.CONNECTED) {
-                connect(mac, name)
+        reconnectJob?.cancel()
+        scope.launch {
+            saved.take(MAX_SESSIONS).forEach { (mac, name) ->
+                if (sessions[mac.uppercase()]?.linkState?.value != LinkState.CONNECTED) {
+                    connectSerialized(mac, name, fromAutoReconnect = false)
+                }
             }
+        }
+    }
+
+    private suspend fun connectSerialized(mac: String, name: String?, fromAutoReconnect: Boolean) {
+        connectQueueMutex.withLock {
+            val key = mac.uppercase()
+            userDisconnected.remove(key)
+            pruneDisconnectedSessions()
+            val existing = sessions[key]
+            if (DualConnectPolicy.shouldIgnoreDuplicateConnect(existing?.linkState?.value)) {
+                existing?.connectAndWait(name, fromAutoReconnect)
+                publish()
+                return
+            }
+            if (existing == null && activeSessionCount() >= MAX_SESSIONS) {
+                _status.value = "Two boards are already connected"
+                publish()
+                return
+            }
+            pauseScanForConnect()
+            val session = existing ?: BleBoardSession(appContext, key, name, passwords, prefs, boards, this).also {
+                sessions[key] = it
+            }
+            focusedMac = focusedMac ?: key
+            adminTargetMac = adminTargetMac ?: key
+            session.connectAndWait(name, fromAutoReconnect)
+            if (session.linkState.value == LinkState.DISCONNECTED &&
+                (session.status.value.contains("timeout", ignoreCase = true) ||
+                    session.status.value.contains("not found", ignoreCase = true))
+            ) {
+                // Keep the failed session visible so the UI can offer Retry.
+            }
+            delay(DualConnectPolicy.CONNECT_GAP_MS)
+            resumeScanAfterConnect()
+            publish()
         }
     }
 
@@ -197,6 +234,7 @@ class BleController(
         if (userInitiated) userDisconnected.add(key)
         sessions[key]?.disconnect(userInitiated)
         sessions.remove(key)
+        pruneDisconnectedSessions()
         if (focusedMac.equals(key, ignoreCase = true)) {
             focusedMac = connectedMacs().firstOrNull()
         }
@@ -207,6 +245,7 @@ class BleController(
     }
 
     fun disconnectAll(userInitiated: Boolean = true) {
+        reconnectJob?.cancel()
         sessions.keys.toList().forEach { disconnect(it, userInitiated) }
         if (userInitiated) prefs.autoReconnect = false
     }
@@ -244,10 +283,10 @@ class BleController(
                 targets.forEach { mac ->
                     val board = found.entries.firstOrNull { it.key.equals(mac, ignoreCase = true) }?.value
                     val live = sessions[mac.uppercase()]?.linkState?.value
-                    if (board != null && live != LinkState.CONNECTED && live != LinkState.CONNECTING &&
-                        live != LinkState.AUTHENTICATING && mac.uppercase() !in userDisconnected
+                    if (mac.uppercase() !in userDisconnected &&
+                        DualConnectPolicy.canStartConnect(live)
                     ) {
-                        connect(board.mac, board.name)
+                        connectSerialized(board?.mac ?: mac, board?.name, fromAutoReconnect = true)
                     }
                 }
                 if (targets.all { mac ->
@@ -295,8 +334,22 @@ class BleController(
     fun sendRaw(text: String) = targetSession()?.sendRaw(text)
     fun clearDiag() = targetSession()?.clearDiag()
 
-    fun exportLogText(nickname: String? = null): String =
-        targetSession()?.exportLogText(nickname) ?: DiagExport.format(
+    fun exportLogText(nickname: String? = null): String {
+        val summary = buildString {
+            appendLine("iHVBD multi-board session summary")
+            if (sessions.isEmpty()) {
+                appendLine("sessions=none")
+            } else {
+                sessions.values.sortedBy { it.mac }.forEach { session ->
+                    appendLine(
+                        "session mac=${session.mac} name=${session.connectedName.value ?: "-"} " +
+                            "link=${session.linkState.value} status=${session.status.value}",
+                    )
+                }
+            }
+            appendLine("---")
+        }
+        val focused = targetSession()?.exportLogText(nickname) ?: DiagExport.format(
             lines = emptyList(),
             deviceName = nickname,
             mac = adminTargetMac,
@@ -305,6 +358,8 @@ class BleController(
             authSummary = null,
             linkState = _linkState.value.name,
         )
+        return summary + focused
+    }
 
     override fun onSessionChanged(session: BleBoardSession) {
         publish()
@@ -340,11 +395,31 @@ class BleController(
             compareByDescending<ScannedBoard> { it.matchesBoard }.thenByDescending { it.rssi },
         )
         val saved = boards.profile(mac) != null || prefs.lastMac.equals(mac, ignoreCase = true)
+        val existing = sessions[mac.uppercase()]?.linkState?.value
         if (prefs.autoReconnect && saved && mac.uppercase() !in userDisconnected &&
-            sessions.size < MAX_SESSIONS &&
-            sessions[mac.uppercase()]?.linkState?.value != LinkState.CONNECTED
+            DualConnectPolicy.canStartConnect(existing) &&
+            (existing != null || activeSessionCount() < MAX_SESSIONS)
         ) {
-            connect(mac, name)
+            connect(mac, name, fromAutoReconnect = true)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun pauseScanForConnect() {
+        if (!scanning) return
+        scanPausedForConnect = true
+        scanning = false
+        runCatching { adapter?.bluetoothLeScanner?.stopScan(scanCallback) }
+    }
+
+    private fun resumeScanAfterConnect() {
+        if (!scanPausedForConnect) return
+        scanPausedForConnect = false
+        val needsDiscovery = reconnectTargets().any { mac ->
+            DualConnectPolicy.canStartConnect(sessions[mac]?.linkState?.value)
+        }
+        if (needsDiscovery || prefs.autoReconnect) {
+            startScan(showAll = prefs.showAllDevices)
         }
     }
 
@@ -403,6 +478,6 @@ class BleController(
     }
 
     companion object {
-        const val MAX_SESSIONS = 2
+        const val MAX_SESSIONS = DualConnectPolicy.MAX_SESSIONS
     }
 }

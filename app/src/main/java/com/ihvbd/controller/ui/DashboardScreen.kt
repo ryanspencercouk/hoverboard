@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -35,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.ihvbd.controller.HoverUiState
 import com.ihvbd.controller.HoverboardViewModel
 import com.ihvbd.controller.LiveBoardUi
+import com.ihvbd.controller.ble.DualConnectPolicy
 import com.ihvbd.controller.ble.LinkState
 import com.ihvbd.controller.data.BoardStatsCodec
 import com.ihvbd.controller.protocol.TelemetryParser
@@ -65,6 +67,26 @@ fun DashboardScreen(
                 version = state.availableUpdate.version,
                 onUpdate = viewModel::openUpdateDialog,
                 onDismiss = viewModel::dismissUpdateBanner,
+            )
+        }
+        state.sessionBoards.filter { DualConnectPolicy.isBusyHandshake(it.linkState) }.forEach { board ->
+            ConnectingCard(
+                nickname = board.nickname,
+                status = board.status.ifBlank { "Connecting…" },
+                onCancel = { viewModel.cancelBoardConnect(board.mac) },
+            )
+        }
+        state.sessionBoards.filter { board ->
+            board.linkState == LinkState.DISCONNECTED &&
+                board.status.isNotBlank() &&
+                board.status != "Disconnected" &&
+                board.mac.uppercase() !in state.dismissedConnectFailures
+        }.forEach { board ->
+            ConnectFailedCard(
+                nickname = board.nickname,
+                status = board.status,
+                onRetry = { viewModel.retryBoardConnect(board.mac, board.nickname) },
+                onDismiss = { viewModel.dismissConnectFailure(board.mac) },
             )
         }
         if (state.liveBoards.size >= 2) {
@@ -225,6 +247,56 @@ private fun DashboardHeader(state: HoverUiState, viewModel: HoverboardViewModel)
         }
         IconButton(onClick = viewModel::openAdmin) {
             Icon(Icons.Outlined.AdminPanelSettings, contentDescription = "Admin")
+        }
+    }
+}
+
+@Composable
+private fun ConnectingCard(
+    nickname: String,
+    status: String,
+    onCancel: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Cyan.copy(alpha = 0.16f))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Cyan)
+        Column(Modifier.weight(1f)) {
+            Text(nickname, color = Cyan, style = MaterialTheme.typography.labelLarge)
+            Text(status, color = Mute, style = MaterialTheme.typography.labelSmall)
+        }
+        TextButton(onClick = onCancel) { Text("Cancel") }
+    }
+}
+
+@Composable
+private fun ConnectFailedCard(
+    nickname: String,
+    status: String,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Rose.copy(alpha = 0.16f))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(nickname, color = Rose, style = MaterialTheme.typography.labelLarge)
+            Text(status, color = Mute, style = MaterialTheme.typography.labelSmall)
+        }
+        TextButton(onClick = onRetry) { Text("Retry") }
+        IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+            Icon(Icons.Outlined.Close, contentDescription = "Dismiss connect failure", tint = Rose)
         }
     }
 }
