@@ -12,9 +12,31 @@ android {
         applicationId = "com.ihvbd.controller"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.4.0"
+        versionCode = 11
+        versionName = "1.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    val signingKeystorePath = System.getenv("SIGNING_KEYSTORE_PATH").orEmpty()
+    val signingKeystorePassword = System.getenv("SIGNING_KEYSTORE_PASSWORD").orEmpty()
+    val signingKeyAlias = System.getenv("SIGNING_KEY_ALIAS").orEmpty()
+    val signingKeyPassword = System.getenv("SIGNING_KEY_PASSWORD").orEmpty()
+    val releaseKeystore = signingKeystorePath.takeIf { it.isNotBlank() }?.let(::file)
+    val canSignRelease = signingKeystorePath.isNotBlank() &&
+        signingKeystorePassword.isNotBlank() &&
+        signingKeyAlias.isNotBlank() &&
+        signingKeyPassword.isNotBlank() &&
+        releaseKeystore?.isFile == true
+
+    signingConfigs {
+        create("release") {
+            if (canSignRelease) {
+                storeFile = releaseKeystore
+                storePassword = signingKeystorePassword
+                keyAlias = signingKeyAlias
+                keyPassword = signingKeyPassword
+            }
+        }
     }
 
     buildTypes {
@@ -24,6 +46,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            if (canSignRelease) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         debug {
             isDebuggable = true
@@ -77,4 +102,5 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("org.json:json:20240303")
 }

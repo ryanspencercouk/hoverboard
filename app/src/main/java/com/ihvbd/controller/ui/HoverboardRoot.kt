@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -109,6 +111,7 @@ fun HoverboardRoot(
     ScannerSheet(state, viewModel)
     BoardSwitcherSheet(state, viewModel)
     BoardStatsSheet(state, viewModel)
+    UpdateDialog(state, viewModel)
 
     state.passwordPrompt?.let { prompt ->
         AlertDialog(
@@ -137,6 +140,55 @@ fun HoverboardRoot(
             },
         )
     }
+}
+
+@Composable
+private fun UpdateDialog(state: HoverUiState, viewModel: HoverboardViewModel) {
+    val release = state.availableUpdate ?: return
+    if (!state.updateDialogVisible) return
+    AlertDialog(
+        onDismissRequest = viewModel::closeUpdateDialog,
+        title = { Text("Update v${release.version}") },
+        text = {
+            Column {
+                Text(release.name)
+                Spacer(Modifier.height(8.dp))
+                Text(release.body.ifBlank { "A newer Hoverboard build is available." }, color = Mute)
+                if (state.updateDownloading) {
+                    Spacer(Modifier.height(12.dp))
+                    LinearProgressIndicator(
+                        progress = { state.updateProgress },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (state.updateNeedsInstallPermission) {
+                    Spacer(Modifier.height(8.dp))
+                    Text("Allow Hoverboard to install updates, then tap Download & Install again.", color = Mute)
+                }
+                if (state.updateStatus != null && !state.updateDownloading) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(state.updateStatus, color = Mute)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (state.updateNeedsInstallPermission) {
+                        viewModel.openUnknownSourcesSettings()
+                    } else {
+                        viewModel.downloadAndInstallUpdate()
+                    }
+                },
+                enabled = !state.updateDownloading,
+            ) {
+                Text(if (state.updateNeedsInstallPermission) "Allow installs" else "Download & Install")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = viewModel::openUpdateOnGithub) { Text("Open on GitHub") }
+        },
+    )
 }
 
 @Composable
