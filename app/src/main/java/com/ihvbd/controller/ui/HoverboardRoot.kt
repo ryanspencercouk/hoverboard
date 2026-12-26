@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lightbulb
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -27,7 +26,6 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -42,7 +40,6 @@ import androidx.compose.ui.unit.dp
 import com.ihvbd.controller.HoverUiState
 import com.ihvbd.controller.HoverboardViewModel
 import com.ihvbd.controller.MainActivity
-import com.ihvbd.controller.PinPadTarget
 import com.ihvbd.controller.ui.theme.Mute
 
 @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
@@ -61,10 +58,6 @@ fun HoverboardRoot(
     val scope = rememberCoroutineScope()
     val showMessage: (String) -> Unit = { message ->
         scope.launch { snackbarHostState.showSnackbar(message) }
-    }
-    val tuningLocked = state.pinEnabled && !state.pinUnlocked
-    LaunchedEffect(tuningLocked) {
-        if (tuningLocked && tab == 2) tab = 0
     }
 
     BackHandler(enabled = state.pinPadVisible) { viewModel.dismissPinPad() }
@@ -97,14 +90,6 @@ fun HoverboardRoot(
                         icon = { Icon(Icons.Outlined.Lightbulb, contentDescription = "Lights") },
                         label = { Text("Lights") },
                     )
-                    NavigationBarItem(
-                        selected = tab == 2,
-                        onClick = {
-                            if (viewModel.requestTuning()) tab = 2
-                        },
-                        icon = { Icon(Icons.Outlined.Settings, contentDescription = "Tuning") },
-                        label = { Text("Tuning") },
-                    )
                 }
             }
         },
@@ -114,19 +99,10 @@ fun HoverboardRoot(
                 !state.permissionsGranted -> PermissionGate(onRequestPermissions)
                 !state.bluetoothEnabled -> BluetoothGate(onEnableBluetooth)
                 state.adminOpen -> AdminScreen(state, viewModel, showMessage)
-                tab == 0 -> DashboardScreen(state, viewModel, wide)
                 tab == 1 -> LightsScreen(state, viewModel)
-                tab == 2 && !tuningLocked -> SettingsScreen(state, viewModel)
-                tab == 2 && tuningLocked -> DashboardScreen(state, viewModel, wide)
-                else -> SettingsScreen(state, viewModel)
+                else -> DashboardScreen(state, viewModel, wide)
             }
-            PinPadOverlay(state, viewModel) { target ->
-                when (target) {
-                    PinPadTarget.TUNING -> tab = 2
-                    PinPadTarget.ADMIN -> Unit
-                    null -> Unit
-                }
-            }
+            PinPadOverlay(state, viewModel)
         }
     }
 

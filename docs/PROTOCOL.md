@@ -160,7 +160,7 @@ Riding presets reuse the same builders:
 
 If the current gear already matches, the preset skips the gear sequence and only sends power, steering, and max speed.
 
-Dashboard **Slow Down** uses the Indoor targets: Beginner gear, max speed 0, power 2, steering 4. It holds those values the same way a preset does.
+Admin **Slow Down** uses the Indoor targets: Beginner gear, max speed 0, power 2, steering 4. It holds those values the same way a preset does.
 
 ### XOR checksum
 

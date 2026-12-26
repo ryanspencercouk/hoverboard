@@ -103,7 +103,7 @@ data class HoverUiState(
     val activeScene: LedScene? = null,
 )
 
-enum class PinPadTarget { TUNING, ADMIN }
+enum class PinPadTarget { ADMIN }
 
 class HoverboardViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as HoverboardApp
@@ -474,14 +474,6 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
         local.update { it.copy(diagnosticsOpen = !it.diagnosticsOpen) }
     }
 
-    fun requestTuning(): Boolean {
-        if (!pinLock.requiresUnlock) return true
-        local.update {
-            it.copy(pinPadVisible = true, pinPadTarget = PinPadTarget.TUNING, pinDraft = "", pinError = null)
-        }
-        return false
-    }
-
     fun openAdmin() {
         if (pinLock.requiresUnlock) {
             local.update {
@@ -515,7 +507,7 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
                     pinPadTarget = null,
                     pinDraft = "",
                     pinError = null,
-                    adminOpen = target == PinPadTarget.ADMIN || it.adminOpen,
+                    adminOpen = true,
                 )
             }
             target

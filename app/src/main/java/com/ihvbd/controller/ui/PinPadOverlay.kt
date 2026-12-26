@@ -25,7 +25,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ihvbd.controller.HoverUiState
 import com.ihvbd.controller.HoverboardViewModel
-import com.ihvbd.controller.PinPadTarget
 import com.ihvbd.controller.ui.theme.Mute
 import com.ihvbd.controller.ui.theme.Night
 import com.ihvbd.controller.ui.theme.Panel
@@ -35,7 +34,6 @@ import com.ihvbd.controller.ui.theme.Rose
 fun PinPadOverlay(
     state: HoverUiState,
     viewModel: HoverboardViewModel,
-    onUnlocked: (PinPadTarget?) -> Unit,
 ) {
     if (!state.pinPadVisible) return
     Box(
@@ -55,7 +53,7 @@ fun PinPadOverlay(
         ) {
             Text("Parent PIN", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
-            Text("Enter the 4-digit PIN to open Tuning or Admin.", color = Mute)
+            Text("Enter the 4-digit PIN to open Admin.", color = Mute)
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 repeat(4) { index ->
@@ -97,7 +95,7 @@ fun PinPadOverlay(
                                     when (key) {
                                         '⌫' -> viewModel.deletePinDigit()
                                         'C' -> viewModel.dismissPinPad()
-                                        else -> onUnlocked(viewModel.appendPinDigit(key))
+                                        else -> viewModel.appendPinDigit(key)
                                     }
                                 },
                             contentAlignment = Alignment.Center,
