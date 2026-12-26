@@ -9,6 +9,7 @@ import android.os.Build
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -68,14 +69,20 @@ class GattQueue(
                 pendingWrite = null
                 error("Characteristic write was rejected by the stack (${start.detail})")
             }
-            val status = if (writeType == GattWritePolicy.WRITE_TYPE_NO_RESPONSE) {
-                // Some stacks never deliver onCharacteristicWrite for no-response writes.
-                withTimeoutOrNull(800) { deferred.await() } ?: BluetoothGatt.GATT_SUCCESS
-            } else {
-                withTimeout(timeoutMs) { deferred.await() }
+            val status = try {
+                if (writeType == GattWritePolicy.WRITE_TYPE_NO_RESPONSE) {
+                    // Some stacks never deliver onCharacteristicWrite for no-response writes.
+                    withTimeoutOrNull(800) { deferred.await() } ?: BluetoothGatt.GATT_SUCCESS
+                } else {
+                    withTimeout(timeoutMs) { deferred.await() }
+                }
+            } catch (timeout: TimeoutCancellationException) {
+                pendingWrite = null
+                log("writeCharacteristic timeout queueDepth=${queueDepth()}")
+                throw timeout
             }
             pendingWrite = null
-            log("writeCharacteristic complete status=$status")
+            log("writeCharacteristic complete status=$status queueDepth=${queueDepth()}")
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 error("Characteristic write failed with status $status")
             }
@@ -98,8 +105,15 @@ class GattQueue(
                 pendingDescriptor = null
                 error("Descriptor write was rejected by the stack")
             }
-            val status = withTimeout(timeoutMs) { deferred.await() }
+            val status = try {
+                withTimeout(timeoutMs) { deferred.await() }
+            } catch (timeout: TimeoutCancellationException) {
+                pendingDescriptor = null
+                log("writeDescriptor timeout queueDepth=${queueDepth()}")
+                throw timeout
+            }
             pendingDescriptor = null
+            log("writeDescriptor complete status=$status queueDepth=${queueDepth()}")
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 error("Descriptor write failed with status $status")
             }
@@ -107,6 +121,14 @@ class GattQueue(
     }
 
     fun writeInfo(): String = GattWritePolicy.describe(writeProperties, writeType)
+
+    fun queueDepth(): Int {
+        var depth = 0
+        if (pendingWrite != null) depth += 1
+        if (pendingDescriptor != null) depth += 1
+        if (mutex.isLocked) depth += 1
+        return depth
+    }
 
     @SuppressLint("MissingPermission")
     private fun writeCompat(

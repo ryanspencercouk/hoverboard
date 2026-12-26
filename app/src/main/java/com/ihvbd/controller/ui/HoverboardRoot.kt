@@ -28,6 +28,7 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +57,7 @@ fun HoverboardRoot(
     val width = calculateWindowSizeClass(activity).widthSizeClass
     val wide = width != WindowWidthSizeClass.Compact
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(tab) { viewModel.setActiveTab(tab) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val showMessage: (String) -> Unit = { message ->

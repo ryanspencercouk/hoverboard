@@ -51,9 +51,6 @@ import com.ihvbd.controller.ui.theme.Panel
 import com.ihvbd.controller.ui.theme.Rose
 
 private enum class AdminConfirm {
-    BOARD_PASSWORD,
-    LOCK_ENTER,
-    LOCK_CHANGE,
     PIN_DISABLE,
 }
 
@@ -286,64 +283,6 @@ fun AdminScreen(
         }
 
         AdminCard {
-            Text("Board Security & Identity", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text("Board rename", color = Mute)
-            OutlinedTextField(
-                value = state.renameDraft,
-                onValueChange = viewModel::setRenameDraft,
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                label = { Text("Bluetooth name") },
-            )
-            Button(
-                onClick = { viewModel.renameBoard(state.renameDraft) },
-                enabled = connected && state.renameDraft.isNotBlank(),
-            ) { Text("Rename board") }
-            Text("Change board password", color = Mute)
-            OutlinedTextField(
-                value = state.boardPasswordDraft,
-                onValueChange = viewModel::setBoardPasswordDraft,
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                label = { Text("New 6-character code") },
-            )
-            Button(
-                onClick = { confirm = AdminConfirm.BOARD_PASSWORD },
-                enabled = connected && state.boardPasswordDraft.length == 6,
-            ) { Text("Update password") }
-            Text("Lock password", color = Mute)
-            OutlinedTextField(
-                value = state.lockPasswordDraft,
-                onValueChange = viewModel::setLockPasswordDraft,
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                label = { Text("Enter 6-character lock code") },
-            )
-            Button(
-                onClick = { confirm = AdminConfirm.LOCK_ENTER },
-                enabled = connected && state.lockPasswordDraft.length == 6,
-            ) { Text("Enter lock code") }
-            OutlinedTextField(
-                value = state.lockOldDraft,
-                onValueChange = viewModel::setLockOldDraft,
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                label = { Text("Current lock code") },
-            )
-            OutlinedTextField(
-                value = state.lockNewDraft,
-                onValueChange = viewModel::setLockNewDraft,
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                label = { Text("New lock code") },
-            )
-            OutlinedButton(
-                onClick = { confirm = AdminConfirm.LOCK_CHANGE },
-                enabled = connected && state.lockOldDraft.length == 6 && state.lockNewDraft.length == 6,
-            ) { Text("Change lock password") }
-        }
-
-        AdminCard {
             Text("Diagnostics", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text("Self-check", color = Mute)
             Text("Starts the board diagnostic stream and decodes AA A3 frames into component rows.")
@@ -409,12 +348,6 @@ fun AdminScreen(
 
     confirm?.let { action ->
         val (title, body) = when (action) {
-            AdminConfirm.BOARD_PASSWORD -> "Update board password?" to
-                "The board will use the new 6-character code on the next connection."
-            AdminConfirm.LOCK_ENTER -> "Send lock code?" to
-                "This sends the lock password to the board."
-            AdminConfirm.LOCK_CHANGE -> "Change lock password?" to
-                "This replaces the current lock code on the board."
             AdminConfirm.PIN_DISABLE -> "Disable Parent PIN?" to
                 "Admin will open without a PIN."
         }
@@ -425,9 +358,6 @@ fun AdminScreen(
             confirmButton = {
                 Button(onClick = {
                     when (action) {
-                        AdminConfirm.BOARD_PASSWORD -> viewModel.changeBoardPassword(state.boardPasswordDraft)
-                        AdminConfirm.LOCK_ENTER -> viewModel.enterLockPassword(state.lockPasswordDraft)
-                        AdminConfirm.LOCK_CHANGE -> viewModel.changeLockPassword(state.lockOldDraft, state.lockNewDraft)
                         AdminConfirm.PIN_DISABLE -> {
                             pinMessage = viewModel.disableParentPin()
                             if (pinMessage == null) onUserMessage("Parent PIN disabled")

@@ -14,6 +14,8 @@ import android.os.Build
 import com.ihvbd.controller.data.AppPreferences
 import com.ihvbd.controller.data.BoardStore
 import com.ihvbd.controller.data.PasswordStore
+import com.ihvbd.controller.debug.AppEventLog
+import com.ihvbd.controller.debug.DebugRedaction
 import com.ihvbd.controller.protocol.BoardTelemetry
 import com.ihvbd.controller.protocol.Commands
 import com.ihvbd.controller.protocol.Gear
@@ -93,6 +95,11 @@ class BleBoardSession(
     private var watchdogJob: Job? = null
     private var userDisconnect = false
     private var lastRxAt = 0L
+    private var lastGattStatus: Int? = null
+    private var lastGattState: Int? = null
+    private var negotiatedMtu: Int? = null
+    private var reconnectAttempts = 0
+    private var discoveredUuids: List<String> = emptyList()
     private var receivedAnyNotify = false
     private var wrongPasswordCount = 0
     private var pendingPassword: String? = null
@@ -114,9 +121,13 @@ class BleBoardSession(
 
     private val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            lastGattStatus = status
+            lastGattState = newState
+            logInfo("onConnectionStateChange status=$status newState=$newState")
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                 logInfo("GATT connected")
                 connectionReady?.complete(true)
+                gatt.requestMtu(185)
                 gatt.discoverServices()
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 logInfo("GATT disconnected status=$status")
@@ -127,14 +138,23 @@ class BleBoardSession(
             }
         }
 
+        override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+            negotiatedMtu = mtu
+            logInfo("onMtuChanged mtu=$mtu status=$status")
+        }
+
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             val service = gatt.getService(HoverUuids.SERVICE)
             writeChar = service?.getCharacteristic(HoverUuids.WRITE)
             notifyChar = service?.getCharacteristic(HoverUuids.NOTIFY)
             writeChar?.let { queue.configureWriteCharacteristic(it) }
+            discoveredUuids = gatt.services.orEmpty().flatMap { svc ->
+                listOf("service=${svc.uuid}") + svc.characteristics.orEmpty().map { "char=${it.uuid}" }
+            }
             val ok = status == BluetoothGatt.GATT_SUCCESS && writeChar != null && notifyChar != null
             logInfo(
-                "Services discovered ok=$ok writeProps=${writeChar?.properties} notifyProps=${notifyChar?.properties}",
+                "onServicesDiscovered status=$status ok=$ok writeProps=${writeChar?.properties} " +
+                    "notifyProps=${notifyChar?.properties} uuids=${discoveredUuids.joinToString()}",
             )
             servicesReady?.complete(ok)
         }
@@ -152,6 +172,7 @@ class BleBoardSession(
             descriptor: BluetoothGattDescriptor,
             status: Int,
         ) {
+            logInfo("CCCD onDescriptorWrite uuid=${descriptor.uuid} status=$status")
             queue.onDescriptorWrite(status)
         }
 
@@ -349,21 +370,6 @@ class BleBoardSession(
         }
     }
 
-    fun renameBoard(name: String) = sendText(Commands.rename(name))
-
-    fun changeBoardPassword(password: String) {
-        scope.launch {
-            writeText(Commands.changeBoardPassword(password))
-            passwords.save(mac, password)
-        }
-    }
-
-    fun enterLockPassword(password: String) =
-        sendBinary(Commands.lockPasswordEnter(password), "lock enter")
-
-    fun changeLockPassword(oldPassword: String, newPassword: String) =
-        sendBinary(Commands.lockPasswordChange(oldPassword, newPassword), "lock change")
-
     fun setLights(mode: LightMode, time: Int, red: Int, green: Int, blue: Int) {
         val command = Commands.lightsSet(mode, time, red, green, blue, prefs.sendBgr)
         sendText(command)
@@ -418,11 +424,13 @@ class BleBoardSession(
             receivedAnyNotify = false
             mutualAuth.reset()
             _telemetry.value = BoardTelemetry()
+            if (fromReconnect) reconnectAttempts += 1
             _linkState.value = if (fromReconnect) LinkState.RECONNECTING else LinkState.CONNECTING
             _status.value = "Connecting"
             listener.onSessionChanged(this@BleBoardSession)
             connectionReady = CompletableDeferred()
             servicesReady = CompletableDeferred()
+            logInfo("connectGatt mac=$mac fromReconnect=$fromReconnect attempt=$reconnectAttempts")
             gatt = if (Build.VERSION.SDK_INT >= 23) {
                 device.connectGatt(appContext, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
             } else {
@@ -457,6 +465,7 @@ class BleBoardSession(
             drainIncomingText()
             if (!prefs.skipMutualAuth) {
                 _status.value = "Mutual authentication"
+                logInfo("Auth step: mutual authentication")
                 runMutualAuth()
             } else {
                 _authSummary.value = "Skipped"
@@ -464,6 +473,7 @@ class BleBoardSession(
             }
 
             _status.value = "Checking password"
+            logInfo("Auth step: board password")
             val accepted = authenticatePassword(mac)
             if (!accepted) return
 
@@ -598,7 +608,10 @@ class BleBoardSession(
         if (selfCheckActive) {
             _selfCheckLog.update { (it + hex).takeLast(80) }
         }
-        val messages = TelemetryParser.parseNotification(value)
+        val messages = runCatching { TelemetryParser.parseNotification(value) }.getOrElse { error ->
+            logInfo("Telemetry decode error: ${error.message}")
+            emptyList()
+        }
         for (message in messages) {
             val confirmTuning = message is com.ihvbd.controller.protocol.BoardMessage.TelemetryFrame &&
                 message.type == 0xF6
@@ -693,10 +706,28 @@ class BleBoardSession(
     }
 
     private fun appendDiag(direction: DiagLine.Direction, payload: String) {
-        val line = DiagLine(System.currentTimeMillis(), direction, payload)
+        val redacted = DebugRedaction.redact(payload)
+        val line = DiagLine(System.currentTimeMillis(), direction, redacted)
         _diag.update { (it + line).takeLast(DIAG_LIMIT) }
+        AppEventLog.add("ble:$mac", "$direction $redacted", line.timestampMs)
         listener.onSessionChanged(this@BleBoardSession)
     }
+
+    fun debugSnapshotLines(nowMs: Long = System.currentTimeMillis()): List<String> {
+        val telemetry = _telemetry.value
+        val age = if (lastRxAt == 0L) "-" else "${nowMs - lastRxAt}ms"
+        return listOf(
+            "session mac=$mac name=${_connectedName.value ?: "-"} link=${_linkState.value} status=${_status.value}",
+            "  reconnectAttempts=$reconnectAttempts reconnectJobActive=${_linkState.value == LinkState.RECONNECTING}",
+            "  gattStatus=${lastGattStatus ?: "-"} gattState=${lastGattState ?: "-"} mtu=${negotiatedMtu ?: "-"}",
+            "  write=${writeChar?.uuid ?: "-"} notify=${notifyChar?.uuid ?: "-"} writeInfo=${queue.writeInfo()} queueDepth=${queue.queueDepth()}",
+            "  discovered=${if (discoveredUuids.isEmpty()) "-" else discoveredUuids.joinToString()}",
+            "  auth=${_authSummary.value} lastTelemetryAge=$age battery=${telemetry.batteryPercent ?: "-"} " +
+                "speed=${telemetry.speedRaw ?: "-"} gear=${telemetry.gear ?: "-"} model=${telemetry.model ?: "-"}",
+        )
+    }
+
+    fun diagLines(): List<DiagLine> = _diag.value
 
     private fun holdPendingControls(telemetry: BoardTelemetry, confirmTuning: Boolean): BoardTelemetry {
         val now = System.currentTimeMillis()
@@ -741,7 +772,7 @@ class BleBoardSession(
     }
 
     companion object {
-        const val DIAG_LIMIT = 1000
+        const val DIAG_LIMIT = 2_000
         private const val CONTROL_HOLD_MS = 2_500L
         private const val PRESET_HOLD_MS = 5_000L
     }

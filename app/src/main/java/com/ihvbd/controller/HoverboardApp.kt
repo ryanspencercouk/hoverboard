@@ -7,6 +7,8 @@ import com.ihvbd.controller.data.BoardStatsStore
 import com.ihvbd.controller.data.BoardStore
 import com.ihvbd.controller.data.PasswordStore
 import com.ihvbd.controller.data.PinStore
+import com.ihvbd.controller.debug.AppEventLog
+import com.ihvbd.controller.debug.CrashStore
 
 class HoverboardApp : Application() {
     lateinit var preferences: AppPreferences
@@ -24,6 +26,8 @@ class HoverboardApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashStore.install(this)
+        AppEventLog.add("app", "Hoverboard process started")
         preferences = AppPreferences(this)
         passwords = PasswordStore(this)
         boards = BoardStore(this, passwords)
