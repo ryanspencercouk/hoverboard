@@ -1,6 +1,6 @@
 # Hoverboard
 
-Native Android BLE controller for the `ihvbd01` hoverboard. Version **1.5.0** (`versionCode` 11) replaces the stock iHoverboard 1.0.1 app with a local GATT client: no maps, ride tracking, accounts, ads, or ride-upload backend. The app can check public GitHub Releases over HTTPS for updates.
+Native Android BLE controller for the `ihvbd01` hoverboard. Version **1.5.1** (`versionCode` 12) replaces the stock iHoverboard 1.0.1 app with a local GATT client: no maps, ride tracking, accounts, ads, or ride-upload backend. The app can check public GitHub Releases over HTTPS for updates.
 
 The launcher name is **Hoverboard**. The application id stays `com.ihvbd.controller`, so this build updates in place over earlier sideloaded versions.
 
@@ -25,6 +25,7 @@ These images are **simulated UI previews** of earlier compact Compose screens. T
 
 - Two compact kid-facing tabs, Dashboard and Lights, that stay on one phone screen
 - Simultaneous connections to Jack's Board and Charlie's Board, each with its own GATT session, telemetry, and high scores
+- Boards, Scanner, and Dashboard show live Connecting / Authenticating / Retry states so a second board can join without dropping the first
 - Dashboard switches to a dual-board split view when both boards are live
 - Lights can target Both boards or one nickname, including synced Rainbow / Police / Festive / Sunset scenes
 - Dashboard is a read-only riding display: live speed, battery, remaining-time estimate, odometer, trip, session time, and high scores

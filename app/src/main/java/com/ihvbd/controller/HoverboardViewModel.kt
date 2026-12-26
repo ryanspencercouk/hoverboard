@@ -8,6 +8,7 @@ import android.os.VibratorManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ihvbd.controller.ble.DiagLine
+import com.ihvbd.controller.ble.DualConnectPolicy
 import com.ihvbd.controller.ble.LightsRouter
 import com.ihvbd.controller.ble.LinkState
 import com.ihvbd.controller.ble.PasswordPrompt
@@ -46,6 +47,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+data class SessionBoardUi(
+    val mac: String,
+    val nickname: String,
+    val linkState: LinkState,
+    val status: String,
+)
 
 data class LiveBoardUi(
     val mac: String,
@@ -124,6 +132,10 @@ data class HoverUiState(
     val favouriteColours: List<RgbColour> = emptyList(),
     val activeScene: LedScene? = null,
     val liveBoards: List<LiveBoardUi> = emptyList(),
+    val sessionBoards: List<SessionBoardUi> = emptyList(),
+    val scanning: Boolean = false,
+    val connectAllBusy: Boolean = false,
+    val dismissedConnectFailures: Set<String> = emptySet(),
     val adminTargetMac: String? = null,
     val lightsTarget: String = LightsRouter.BOTH,
     val availableUpdate: GithubRelease? = null,
@@ -214,8 +226,23 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
         }
         val target = ble.adminTargetMac ?: live.firstOrNull()?.mac
         val focused = live.firstOrNull { it.mac.equals(target, ignoreCase = true) } ?: live.firstOrNull()
+        val sessionBoards = sessions.map { snapshot ->
+            SessionBoardUi(
+                mac = snapshot.mac,
+                nickname = nicknameFor(snapshot.mac, snapshot.name),
+                linkState = snapshot.linkState,
+                status = snapshot.status,
+            )
+        }
         state.copy(
             liveBoards = live,
+            sessionBoards = sessionBoards,
+            scanning = ble.scanningActive() || state.linkState == LinkState.SCANNING,
+            connectAllBusy = sessionBoards.any {
+                it.linkState == LinkState.CONNECTING ||
+                    it.linkState == LinkState.AUTHENTICATING ||
+                    it.linkState == LinkState.RECONNECTING
+            },
             adminTargetMac = target,
             lightsTarget = ble.lightsTarget,
             telemetry = focused?.telemetry ?: state.telemetry,
@@ -365,7 +392,7 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
 
     fun closeScanner() {
         local.update { it.copy(scannerOpen = false) }
-        if (ble.connectedMacs().isEmpty()) ble.stopScan()
+        ble.stopScan()
     }
 
     fun openBoardSwitcher() {
@@ -394,8 +421,18 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
         if (local.value.scannerOpen) ble.startScan(showAll)
     }
 
+    fun stopScan() = ble.stopScan()
+
+    fun rescan() {
+        ble.startScan(local.value.showAllDevices)
+    }
+
     fun connect(board: ScannedBoard) {
-        local.update { it.copy(scannerOpen = false, boardSwitcherOpen = false, connectedName = board.name) }
+        val existing = ui.value.sessionBoards.firstOrNull { it.mac.equals(board.mac, ignoreCase = true) }
+        if (existing != null && DualConnectPolicy.shouldIgnoreDuplicateConnect(existing.linkState)) {
+            return
+        }
+        local.update { it.copy(scannerOpen = false, connectedName = board.name) }
         ble.connect(board.mac, board.name)
     }
 
@@ -410,12 +447,25 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun toggleSavedBoard(profile: BoardProfile) {
-        val live = ble.connectedMacs().any { it.equals(profile.mac, ignoreCase = true) }
-        if (live) {
-            ble.disconnect(profile.mac, userInitiated = true)
-        } else {
-            connectSaved(profile)
+        val session = ui.value.sessionBoards.firstOrNull { it.mac.equals(profile.mac, ignoreCase = true) }
+        when {
+            session?.linkState == LinkState.CONNECTED -> ble.disconnect(profile.mac, userInitiated = true)
+            session != null && DualConnectPolicy.isBusyHandshake(session.linkState) -> Unit
+            else -> connectSaved(profile)
         }
+    }
+
+    fun cancelBoardConnect(mac: String) {
+        ble.disconnect(mac, userInitiated = true)
+    }
+
+    fun retryBoardConnect(mac: String, name: String?) {
+        local.update { it.copy(dismissedConnectFailures = it.dismissedConnectFailures - mac.uppercase()) }
+        ble.connect(mac, name)
+    }
+
+    fun dismissConnectFailure(mac: String) {
+        local.update { it.copy(dismissedConnectFailures = it.dismissedConnectFailures + mac.uppercase()) }
     }
 
     fun connectAllSaved() {
