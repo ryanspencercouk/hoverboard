@@ -12,6 +12,7 @@ import android.os.ParcelUuid
 import com.ihvbd.controller.data.AppPreferences
 import com.ihvbd.controller.data.BoardStore
 import com.ihvbd.controller.data.PasswordStore
+import com.ihvbd.controller.debug.AppEventLog
 import com.ihvbd.controller.protocol.BoardTelemetry
 import com.ihvbd.controller.protocol.Gear
 import com.ihvbd.controller.protocol.HoverUuids
@@ -111,6 +112,7 @@ class BleController(
 
         override fun onScanFailed(errorCode: Int) {
             _status.value = "Scan failed ($errorCode)"
+            AppEventLog.add("ble", "Scan failed error=$errorCode")
         }
     }
 
@@ -158,6 +160,7 @@ class BleController(
             listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid(HoverUuids.SERVICE)).build())
         }
         scanning = true
+        AppEventLog.add("ble", "Scan start showAll=$showAll filters=${if (showAll) "none" else HoverUuids.SERVICE}")
         if (connectedMacs().isEmpty() && _linkState.value == LinkState.DISCONNECTED) {
             _linkState.value = LinkState.SCANNING
             _status.value = "Scanning"
@@ -169,6 +172,7 @@ class BleController(
     fun stopScan() {
         if (!scanning) return
         scanning = false
+        AppEventLog.add("ble", "Scan stop")
         runCatching { adapter?.bluetoothLeScanner?.stopScan(scanCallback) }
         if (_linkState.value == LinkState.SCANNING && connectedMacs().isEmpty()) {
             _linkState.value = LinkState.DISCONNECTED
@@ -318,12 +322,6 @@ class BleController(
         prefs.displayMph = mph
     }
 
-    fun renameBoard(name: String) = targetSession()?.renameBoard(name)
-    fun changeBoardPassword(password: String) = targetSession()?.changeBoardPassword(password)
-    fun enterLockPassword(password: String) = targetSession()?.enterLockPassword(password)
-    fun changeLockPassword(oldPassword: String, newPassword: String) =
-        targetSession()?.changeLockPassword(oldPassword, newPassword)
-
     fun setLights(mode: LightMode, time: Int, red: Int, green: Int, blue: Int) {
         val macs = LightsRouter.targets(connectedMacs(), lightsTarget)
         macs.forEach { mac -> sessions[mac]?.setLights(mode, time, red, green, blue) }
@@ -332,7 +330,46 @@ class BleController(
     fun startSelfCheck() = targetSession()?.startSelfCheck()
     fun stopSelfCheck() = targetSession()?.stopSelfCheck()
     fun sendRaw(text: String) = targetSession()?.sendRaw(text)
-    fun clearDiag() = targetSession()?.clearDiag()
+    fun clearDiag() {
+        sessions.values.forEach { it.clearDiag() }
+    }
+
+    fun debugSnapshotLines(): List<String> = buildList {
+        add("scanning=$scanning scanPausedForConnect=$scanPausedForConnect showAll=${prefs.showAllDevices}")
+        add("scanFilter=${if (prefs.showAllDevices) "none" else HoverUuids.SERVICE}")
+        add("reconnectJobActive=${reconnectJob?.isActive == true}")
+        add("adapterEnabled=${bluetoothEnabled()}")
+        if (found.isEmpty()) {
+            add("discovered=none")
+        } else {
+            found.values.sortedByDescending { it.rssi }.forEach { board ->
+                add("discovered mac=${board.mac} name=${board.name} rssi=${board.rssi} match=${board.matchesBoard}")
+            }
+        }
+        if (sessions.isEmpty()) {
+            add("sessions=none")
+        } else {
+            sessions.values.sortedBy { it.mac }.forEach { session ->
+                addAll(session.debugSnapshotLines())
+            }
+        }
+    }
+
+    fun interleavedBleEvents(): List<String> {
+        val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US)
+        val bleLines = sessions.values.flatMap { session ->
+            session.diagLines().map { line ->
+                Triple(line.timestampMs, session.mac, "${line.direction} ${line.payload}")
+            }
+        }
+        val appLines = AppEventLog.snapshot().map { event ->
+            Triple(event.timestampMs, event.category, event.message)
+        }
+        return (bleLines + appLines)
+            .sortedBy { it.first }
+            .takeLast(2_000)
+            .map { (ts, source, payload) -> "${time.format(java.util.Date(ts))}  $source  $payload" }
+    }
 
     fun exportLogText(nickname: String? = null): String {
         val summary = buildString {
@@ -390,7 +427,10 @@ class BleController(
         if (!prefs.showAllDevices && !matches) return
         val name = record?.deviceName ?: device.name ?: "Unknown"
         val board = ScannedBoard(mac, name, result.rssi, matches)
-        found[mac] = board
+        val firstSeen = found.put(mac, board) == null
+        if (firstSeen) {
+            AppEventLog.add("ble", "Scan result mac=$mac name=$name rssi=${result.rssi} match=$matches")
+        }
         _devices.value = found.values.sortedWith(
             compareByDescending<ScannedBoard> { it.matchesBoard }.thenByDescending { it.rssi },
         )
@@ -409,6 +449,7 @@ class BleController(
         if (!scanning) return
         scanPausedForConnect = true
         scanning = false
+        AppEventLog.add("ble", "Scan paused for GATT connect")
         runCatching { adapter?.bluetoothLeScanner?.stopScan(scanCallback) }
     }
 

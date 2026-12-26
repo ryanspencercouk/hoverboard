@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -68,13 +69,13 @@ fun DiagnosticsPanel(
         ActivityResultContracts.CreateDocument("text/plain"),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val text = viewModel.exportLogText()
+        val text = viewModel.exportDebugLog()
         runCatching {
             context.contentResolver.openOutputStream(uri)?.use { stream ->
                 stream.write(text.toByteArray(Charsets.UTF_8))
             }
         }.onSuccess {
-            onUserMessage("Saved ihvbd-ble-log.txt")
+            onUserMessage("Saved debug log")
         }.onFailure {
             onUserMessage("Could not save log")
         }
@@ -88,7 +89,19 @@ fun DiagnosticsPanel(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("BLE diagnostics", style = MaterialTheme.typography.titleLarge)
+        Text("Diagnostics / Export Debug Log", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "Export a single App + BLE debug file even when no board is connected.",
+            color = Mute,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Button(
+            onClick = {
+                shareLog(context, viewModel.exportDebugLog(), viewModel.exportDebugFileName())
+                onUserMessage("Share sheet opened")
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Export Debug Log") }
         Text("Decoded Telemetry", style = MaterialTheme.typography.titleMedium)
         TelemetryDecoder.summary(state.telemetry, state.displayMph).forEach { line ->
             Text(line, style = MaterialTheme.typography.bodySmall)
@@ -103,14 +116,14 @@ fun DiagnosticsPanel(
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
-                copyLog(context, viewModel.exportLogText())
-                onUserMessage("BLE log copied")
+                copyLog(context, viewModel.exportDebugLog())
+                onUserMessage("Debug log copied")
             }) { Text("Copy log") }
-            OutlinedButton(onClick = { saveLauncher.launch("ihvbd-ble-log.txt") }) { Text("Save log") }
+            OutlinedButton(onClick = { saveLauncher.launch(viewModel.exportDebugFileName()) }) { Text("Save log") }
             OutlinedButton(onClick = {
-                shareLog(context, viewModel.exportLogText())
+                shareLog(context, viewModel.exportDebugLog(), viewModel.exportDebugFileName())
                 onUserMessage("Share sheet opened")
-            }) { Text("Export log") }
+            }) { Text("Share log") }
             OutlinedButton(onClick = viewModel::clearDiag) { Text("Clear log") }
         }
         Column(
@@ -121,7 +134,7 @@ fun DiagnosticsPanel(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (visible.isEmpty()) {
-                Text("No traffic yet.", color = Mute)
+                Text("No traffic yet. Export still includes the app snapshot.", color = Mute)
             }
             visible.forEach { line ->
                 val color = when (line.direction) {
@@ -142,21 +155,21 @@ fun DiagnosticsPanel(
 
 private fun copyLog(context: Context, text: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    clipboard.setPrimaryClip(ClipData.newPlainText("ihvbd-ble-log", text))
+    clipboard.setPrimaryClip(ClipData.newPlainText("hoverboard-debug", text))
 }
 
-private fun shareLog(context: Context, text: String) {
-    val file = File(context.cacheDir, "ihvbd-ble-log.txt")
+private fun shareLog(context: Context, text: String, fileName: String) {
+    val file = File(context.cacheDir, fileName)
     file.writeText(text)
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_STREAM, uri)
-        putExtra(Intent.EXTRA_SUBJECT, "ihvbd-ble-log.txt")
+        putExtra(Intent.EXTRA_SUBJECT, fileName)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        clipData = ClipData.newRawUri("ihvbd-ble-log", uri)
+        clipData = ClipData.newRawUri(fileName, uri)
     }
-    context.startActivity(Intent.createChooser(intent, "Export BLE log"))
+    context.startActivity(Intent.createChooser(intent, "Export debug log"))
 }
 
 @Composable

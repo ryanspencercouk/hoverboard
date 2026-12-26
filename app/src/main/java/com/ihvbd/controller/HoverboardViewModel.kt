@@ -19,6 +19,12 @@ import com.ihvbd.controller.data.BoardStats
 import com.ihvbd.controller.data.BoardStatsCodec
 import com.ihvbd.controller.data.FavouriteColours
 import com.ihvbd.controller.data.RideSessionTracker
+import com.ihvbd.controller.debug.AppEventLog
+import com.ihvbd.controller.debug.CrashStore
+import com.ihvbd.controller.debug.DebugRedaction
+import com.ihvbd.controller.debug.DebugReportFormatter
+import com.ihvbd.controller.debug.DebugReportInput
+import com.ihvbd.controller.debug.DebugSnapshotCollector
 import com.ihvbd.controller.protocol.BatteryAlertTracker
 import com.ihvbd.controller.protocol.BatteryDrainEstimator
 import com.ihvbd.controller.protocol.BoardTelemetry
@@ -106,11 +112,6 @@ data class HoverUiState(
     val selfCheckLog: List<String> = emptyList(),
     val selfCheckActive: Boolean = false,
     val authSummary: String = "Idle",
-    val renameDraft: String = "",
-    val boardPasswordDraft: String = "",
-    val lockPasswordDraft: String = "",
-    val lockOldDraft: String = "",
-    val lockNewDraft: String = "",
     val savedBoards: List<BoardProfile> = emptyList(),
     val activeNickname: String = "Boards",
     val nicknameDraft: String = "",
@@ -146,6 +147,7 @@ data class HoverUiState(
     val updateStatus: String? = null,
     val updateNeedsInstallPermission: Boolean = false,
     val updateApkPath: String? = null,
+    val activeTab: Int = 0,
 )
 
 enum class PinPadTarget { ADMIN }
@@ -286,12 +288,15 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
     fun checkForUpdates(force: Boolean) {
         viewModelScope.launch {
             if (!force && !updater.shouldAutoCheck()) return@launch
+            AppEventLog.add("updater", if (force) "Check for updates (manual)" else "Check for updates (auto)")
             local.update { it.copy(updateStatus = if (force) "Checking…" else it.updateStatus) }
             val result = withContext(Dispatchers.IO) {
                 runCatching { updater.fetchLatest() }
             }
             updater.markChecked()
             result.onSuccess { release ->
+                updater.recordSuccess(release.version)
+                AppEventLog.add("updater", "Latest version ${release.version}")
                 val newer = ReleaseParser.isNewerVersion(release.version, BuildConfig.VERSION_NAME)
                 val dismissed = updater.dismissedTag().equals(release.tagName, ignoreCase = true)
                 local.update {
@@ -306,6 +311,9 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
             }.onFailure {
+                val message = it.message ?: "Couldn't reach GitHub"
+                updater.recordError(message)
+                AppEventLog.addCaught("updater", it)
                 if (force) {
                     local.update { state -> state.copy(updateStatus = "Couldn't reach GitHub") }
                 }
@@ -333,6 +341,7 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         viewModelScope.launch {
+            AppEventLog.add("updater", "Download update v${release.version}")
             local.update { it.copy(updateDownloading = true, updateProgress = 0f, updateNeedsInstallPermission = false) }
             val downloaded = withContext(Dispatchers.IO) {
                 runCatching {
@@ -344,11 +353,21 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
             downloaded.onSuccess { file ->
                 local.update { it.copy(updateDownloading = false, updateApkPath = file.absolutePath, updateProgress = 1f) }
                 when (val install = updater.installApk(file)) {
-                    InstallResult.Launched -> Unit
-                    InstallResult.NeedsUnknownSources -> local.update { it.copy(updateNeedsInstallPermission = true) }
-                    is InstallResult.Failed -> local.update { it.copy(updateStatus = install.message) }
+                    InstallResult.Launched -> AppEventLog.add("updater", "Install intent launched")
+                    InstallResult.NeedsUnknownSources -> {
+                        AppEventLog.add("updater", "Install needs unknown-sources permission")
+                        local.update { it.copy(updateNeedsInstallPermission = true) }
+                    }
+                    is InstallResult.Failed -> {
+                        updater.recordError(install.message)
+                        AppEventLog.add("updater", "Install failed: ${install.message}")
+                        local.update { it.copy(updateStatus = install.message) }
+                    }
                 }
             }.onFailure {
+                val message = it.message ?: "Couldn't download the update"
+                updater.recordError(message)
+                AppEventLog.addCaught("updater", it)
                 local.update {
                     it.copy(updateDownloading = false, updateStatus = "Couldn't download the update")
                 }
@@ -432,11 +451,13 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
         if (existing != null && DualConnectPolicy.shouldIgnoreDuplicateConnect(existing.linkState)) {
             return
         }
+        AppEventLog.add("ui", "Connect ${board.mac}")
         local.update { it.copy(scannerOpen = false, connectedName = board.name) }
         ble.connect(board.mac, board.name)
     }
 
     fun connectSaved(profile: BoardProfile) {
+        AppEventLog.add("ui", "Connect saved ${profile.mac}")
         local.update {
             it.copy(
                 scannerOpen = false,
@@ -469,6 +490,7 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun connectAllSaved() {
+        AppEventLog.add("ui", "Connect All")
         ble.connectAll(
             boards.boards.value.take(2).map { profile ->
                 profile.mac to profile.advertisedName.ifBlank { profile.nickname }
@@ -518,7 +540,10 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
         local.update { it.copy(editingMac = null, nicknameDraft = "") }
     }
 
-    fun disconnect() = ble.disconnectAll(userInitiated = true)
+    fun disconnect() {
+        AppEventLog.add("ui", "Disconnect")
+        ble.disconnectAll(userInitiated = true)
+    }
 
     fun reconnect() {
         prefs.autoReconnect = true
@@ -658,22 +683,6 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
         if (enabled) ble.enableAutoReconnect()
     }
 
-    fun renameBoard(name: String) = ble.renameBoard(name)
-
-    fun changeBoardPassword(password: String) = ble.changeBoardPassword(password)
-
-    fun enterLockPassword(password: String) =
-        ble.enterLockPassword(password)
-
-    fun changeLockPassword(oldPassword: String, newPassword: String) =
-        ble.changeLockPassword(oldPassword, newPassword)
-
-    fun setRenameDraft(value: String) = local.update { it.copy(renameDraft = value.take(20)) }
-    fun setBoardPasswordDraft(value: String) = local.update { it.copy(boardPasswordDraft = value.take(6)) }
-    fun setLockPasswordDraft(value: String) = local.update { it.copy(lockPasswordDraft = value.take(6)) }
-    fun setLockOldDraft(value: String) = local.update { it.copy(lockOldDraft = value.take(6)) }
-    fun setLockNewDraft(value: String) = local.update { it.copy(lockNewDraft = value.take(6)) }
-
     fun startSelfCheck() {
         local.update { it.copy(selfCheckActive = true) }
         ble.startSelfCheck()
@@ -695,11 +704,19 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
             }
             return
         }
+        AppEventLog.add("ui", "Open Admin")
         local.update { it.copy(adminOpen = true) }
     }
 
     fun closeAdmin() {
+        AppEventLog.add("ui", "Close Admin")
         local.update { it.copy(adminOpen = false) }
+    }
+
+    fun setActiveTab(tab: Int) {
+        val name = if (tab == 1) "Lights" else "Dashboard"
+        if (local.value.activeTab != tab) AppEventLog.add("ui", "Tab $name")
+        local.update { it.copy(activeTab = tab) }
     }
 
     fun dismissPinPad() {
@@ -809,11 +826,65 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
         local.update { it.copy(lowBatteryVisible = false) }
     }
 
-    fun clearDiag() = ble.clearDiag()
+    fun clearDiag() {
+        ble.clearDiag()
+        AppEventLog.clear()
+        AppEventLog.add("ui", "Cleared debug log")
+    }
 
-    fun exportLogText(): String {
-        val mac = ble.adminTargetMac ?: ble.connectedMac.value
-        return ble.exportLogText(nicknameFor(mac, ble.connectedName.value))
+    fun exportLogText(): String = exportDebugLog()
+
+    fun exportDebugFileName(): String = DebugReportFormatter.fileName()
+
+    fun exportDebugLog(): String {
+        val context = getApplication<Application>()
+        val state = ui.value
+        val screen = when {
+            state.adminOpen -> "Admin"
+            state.activeTab == 1 -> "Lights"
+            else -> "Dashboard"
+        }
+        val appState = buildList {
+            add("activeScreen=$screen")
+            add("linkState=${state.linkState}")
+            add("status=${state.status}")
+            add("scanning=${state.scanning}")
+            add("units=${if (state.displayMph) "mph" else "kph"}")
+            add("autoReconnect=${state.autoReconnect}")
+            add("skipMutualAuth=${state.skipMutualAuth}")
+            add("sendBgr=${state.sendBgr}")
+            add("showAllDevices=${state.showAllDevices}")
+            add("parentPinEnabled=${state.pinEnabled}")
+            add(DebugRedaction.redactPinDrafts("pinDraft", state.pinDraft))
+            add("updater.lastCheckMs=${updater.lastCheckMs()}")
+            add("updater.latestVersion=${updater.lastFetchedVersion() ?: "-"}")
+            add("updater.lastError=${updater.lastError() ?: "-"}")
+            add("updater.status=${state.updateStatus ?: "-"}")
+            add("updater.available=${state.availableUpdate?.version ?: "-"}")
+            if (state.savedBoards.isEmpty()) {
+                add("savedBoards=none")
+            } else {
+                state.savedBoards.forEach { profile ->
+                    val live = state.sessionBoards.firstOrNull { it.mac.equals(profile.mac, ignoreCase = true) }
+                    add(
+                        "savedBoard nickname=${profile.nickname} mac=${profile.mac} " +
+                            "advertised=${profile.advertisedName} link=${live?.linkState ?: "none"} " +
+                            "autoConnect=${state.autoReconnect}",
+                    )
+                }
+            }
+        }
+        val bleEvents = ble.interleavedBleEvents()
+        return DebugReportFormatter.format(
+            DebugReportInput(
+                appSnapshot = DebugSnapshotCollector.collect(context),
+                appState = appState,
+                crashReport = CrashStore.read(context),
+                bleSnapshot = ble.debugSnapshotLines(),
+                appEvents = AppEventLog.snapshot(),
+                bleEvents = bleEvents,
+            ),
+        )
     }
 
     fun sendRaw(text: String) = ble.sendRaw(text)

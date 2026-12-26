@@ -4,6 +4,16 @@ Technical reference for the Hoverboard controller talking to an `ihvbd01` board.
 
 Default board password: `000000`.
 
+Hoverboard 1.5.2 does not expose Admin actions that write a new board password, Bluetooth hardware name, or lock code. Those protocol commands remain documented here for reference only. Local nicknames and the Parent PIN never go over BLE.
+
+## Dual-board sessions
+
+The app can keep two independent GATT sessions at once, one per MAC. `DualConnectPolicy` allows at most two active sessions (`CONNECTING`, `AUTHENTICATING`, `RECONNECTING`, or `CONNECTED`). Connections are serialized: scanning pauses during `connectGatt`, duplicate connects to a busy MAC are ignored, and the controller waits 400 ms before starting the next board. Dashboard, Boards, and Scanner show Connecting / Authenticating / Retry while a session is coming up so the first board stays live.
+
+Each session has its own telemetry, diagnostics buffer, reconnect attempts, and high scores. Lights can target both sessions or one nickname.
+
+Admin **Export Debug Log** records scanner state, the per-board session table, and interleaved App + BLE events. See [DEBUG.md](DEBUG.md).
+
 ## GATT
 
 | Role | UUID |
@@ -35,14 +45,14 @@ A "show all devices" fallback disables the filter.
 
 ## Connection handshake
 
-1. Connect GATT, discover services, request high connection priority.
+1. Connect GATT, discover services, request MTU, request high connection priority.
 2. Enable notify + CCCD.
 3. Mutual authentication, unless skipped in Admin diagnostics.
 4. Password authentication with `CODE=`.
 5. `GETDEVID`, `+UNIT=?`, `+PRGB=?`.
 6. Mark the link connected and remember the board profile.
 
-If notifications stop for 8 seconds after the first packet, the client drops the link and may auto-reconnect to the last MAC.
+If notifications stop for 8 seconds after the first packet, the client drops the link and may auto-reconnect saved boards.
 
 ## Mutual authentication
 
@@ -95,8 +105,8 @@ The board replies `CODE_OK` or `CODE_NG`. The default code is `000000`. After a 
 | `GETDEVID` | Request model / device id |
 | `+UNIT=?` | Query units |
 | `+UNIT=0` / `+UNIT=1` | km / miles. Follow with the binary unit frame |
-| `SN+<name>` | Rename advertised Bluetooth name |
-| `SC+<password>` | Change board password |
+| `SN+<name>` | Rename advertised Bluetooth name. Documented only; Hoverboard 1.5.2 does not send this |
+| `SC+<password>` | Change board password. Documented only; Hoverboard 1.5.2 does not send this |
 | `+PRGB=?` | Query lights |
 | `+PRGB=AE` | Lights off |
 | `+PRGB=<mode><tt><colour>` | Set lights |
@@ -170,8 +180,8 @@ Used by unit and lock-password frames. XOR every byte from `AA` up to but not in
 | --- | --- |
 | Units km | `AA190600B5BB` |
 | Units miles | `AA190601B4BB` |
-| Enter lock password | `AA 16 0B <6 ASCII chars> <xor> BB` |
-| Change lock password | `AA 17 11 <old 6> <new 6> <xor> BB` |
+| Enter lock password | `AA 16 0B <6 ASCII chars> <xor> BB`. Documented only; Hoverboard 1.5.2 does not send this |
+| Change lock password | `AA 17 11 <old 6> <new 6> <xor> BB`. Documented only; Hoverboard 1.5.2 does not send this |
 
 ## Telemetry frames
 

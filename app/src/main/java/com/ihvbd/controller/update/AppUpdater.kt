@@ -30,6 +30,23 @@ class AppUpdater(context: Context) {
         prefs.edit().putLong(KEY_LAST_CHECK, nowMs).apply()
     }
 
+    fun lastCheckMs(): Long = prefs.getLong(KEY_LAST_CHECK, 0L)
+
+    fun lastFetchedVersion(): String? = prefs.getString(KEY_LAST_VERSION, null)
+
+    fun lastError(): String? = prefs.getString(KEY_LAST_ERROR, null)
+
+    fun recordSuccess(version: String) {
+        prefs.edit()
+            .putString(KEY_LAST_VERSION, version)
+            .remove(KEY_LAST_ERROR)
+            .apply()
+    }
+
+    fun recordError(message: String) {
+        prefs.edit().putString(KEY_LAST_ERROR, message).apply()
+    }
+
     fun dismissedTag(): String? = prefs.getString(KEY_DISMISSED_TAG, null)
 
     fun dismissTag(tag: String) {
@@ -137,6 +154,8 @@ class AppUpdater(context: Context) {
         private const val PREFS = "ihvbd_updates"
         private const val KEY_LAST_CHECK = "last_check_ms"
         private const val KEY_DISMISSED_TAG = "dismissed_tag"
+        private const val KEY_LAST_VERSION = "last_version"
+        private const val KEY_LAST_ERROR = "last_error"
 
         fun verifyApk(file: File) {
             require(file.exists() && file.length() > 0L) { "APK is empty" }

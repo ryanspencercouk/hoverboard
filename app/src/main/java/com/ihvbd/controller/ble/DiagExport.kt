@@ -1,5 +1,6 @@
 package com.ihvbd.controller.ble
 
+import com.ihvbd.controller.debug.DebugRedaction
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -30,7 +31,7 @@ object DiagExport {
                 append("  ")
                 append(line.direction)
                 append("  ")
-                appendLine(line.payload)
+                appendLine(DebugRedaction.redact(line.payload))
             }
         }
     }
