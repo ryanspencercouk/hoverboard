@@ -27,6 +27,7 @@ import com.ihvbd.controller.protocol.LightMode
 import com.ihvbd.controller.protocol.MutualAuthentication
 import com.ihvbd.controller.protocol.RidingPreset
 import com.ihvbd.controller.protocol.ScanMatcher
+import com.ihvbd.controller.protocol.SlowDown
 import com.ihvbd.controller.protocol.TelemetryParser
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
@@ -347,30 +348,59 @@ class BleController(
     }
 
     fun applyPreset(preset: RidingPreset) {
+        applyHeldTargets(
+            label = "preset ${preset.label}",
+            gear = preset.gear,
+            maxSpeed = preset.maxSpeed,
+            power = preset.power,
+            steering = preset.steering,
+            frames = { current -> preset.frames(current) },
+        )
+    }
+
+    fun slowDown() {
+        applyHeldTargets(
+            label = "slow down",
+            gear = SlowDown.gear,
+            maxSpeed = SlowDown.MAX_SPEED,
+            power = SlowDown.POWER,
+            steering = SlowDown.STEERING,
+            frames = { current -> SlowDown.frames(current) },
+        )
+    }
+
+    private fun applyHeldTargets(
+        label: String,
+        gear: Gear,
+        maxSpeed: Int,
+        power: Int,
+        steering: Int,
+        frames: (Gear) -> List<ByteArray>,
+    ) {
         scope.launch {
             val current = _telemetry.value.gear ?: currentGear
             val until = System.currentTimeMillis() + PRESET_HOLD_MS
-            pendingGear = preset.gear
+            pendingGear = gear
             pendingGearUntil = until
-            pendingMaxSpeed = preset.maxSpeed
+            pendingMaxSpeed = maxSpeed
             pendingMaxSpeedUntil = until
-            pendingPower = preset.power
+            pendingPower = power
             pendingPowerUntil = until
-            pendingSteering = preset.steering
+            pendingSteering = steering
             pendingSteeringUntil = until
-            currentGear = preset.gear
+            currentGear = gear
             _telemetry.update {
                 it.copy(
-                    gear = preset.gear,
-                    maxSpeed = preset.maxSpeed,
-                    powerIntensity = preset.power,
-                    steeringSensitivity = preset.steering,
+                    gear = gear,
+                    maxSpeed = maxSpeed,
+                    powerIntensity = power,
+                    steeringSensitivity = steering,
                 )
             }
-            val frames = preset.frames(current)
-            frames.forEachIndexed { index, frame ->
-                writeBytes(frame, "preset ${preset.label} ${Commands.toHex(frame)}")
-                if (index != frames.lastIndex) delay(Commands.GEAR_FRAME_SPACING_MS)
+            val sequence = frames(current)
+            sequence.forEachIndexed { index, frame ->
+                writeBytes(frame, "$label ${Commands.toHex(frame)}")
+                if (index != sequence.lastIndex) delay(Commands.GEAR_FRAME_SPACING_MS)
             }
         }
     }

@@ -1,6 +1,7 @@
 package com.ihvbd.controller.data
 
 import android.content.Context
+import com.ihvbd.controller.protocol.RgbColour
 
 class AppPreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -33,6 +34,10 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_SHOW_ALL, false)
         set(value) { prefs.edit().putBoolean(KEY_SHOW_ALL, value).apply() }
 
+    var favouriteColours: List<RgbColour>
+        get() = FavouriteColours.decode(prefs.getString(KEY_FAVOURITES, null))
+        set(value) { prefs.edit().putString(KEY_FAVOURITES, FavouriteColours.encode(value)).apply() }
+
     companion object {
         private const val PREFS = "ihvbd_settings"
         private const val KEY_LAST_MAC = "last_mac"
@@ -42,5 +47,6 @@ class AppPreferences(context: Context) {
         private const val KEY_SEND_BGR = "send_bgr"
         private const val KEY_DISPLAY_MPH = "display_mph"
         private const val KEY_SHOW_ALL = "show_all"
+        private const val KEY_FAVOURITES = "favourite_colours"
     }
 }

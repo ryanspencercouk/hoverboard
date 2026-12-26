@@ -35,7 +35,10 @@ import androidx.compose.ui.unit.dp
 import com.ihvbd.controller.HoverUiState
 import com.ihvbd.controller.HoverboardViewModel
 import com.ihvbd.controller.ble.LinkState
+import com.ihvbd.controller.data.BoardStatsCodec
 import com.ihvbd.controller.protocol.Gear
+import com.ihvbd.controller.protocol.SlowDown
+import com.ihvbd.controller.protocol.TelemetryParser
 import com.ihvbd.controller.ui.theme.Amber
 import com.ihvbd.controller.ui.theme.Cyan
 import com.ihvbd.controller.ui.theme.Mint
@@ -76,14 +79,21 @@ fun DashboardScreen(
             SpeedGauge(
                 speed = state.speed,
                 unit = unit,
-                size = if (wide) 220.dp else 188.dp,
+                size = if (wide) 220.dp else 176.dp,
             )
         }
         MetricsStrip(
             battery = state.telemetry.batteryPercent,
+            estimateLabel = state.batteryEstimateLabel,
             odometer = state.odometer,
             trip = state.trip,
             distUnit = distUnit,
+        )
+        StatsStrip(
+            topSpeed = TelemetryParser.displaySpeed(state.activeBoardStats.topSpeedRaw, state.displayMph),
+            unit = unit,
+            sessionLabel = BoardStatsCodec.formatSessionTime(state.sessionElapsedMs),
+            onOpen = viewModel::openBoardStats,
         )
         ControlsCard(state, viewModel, connected)
     }
@@ -151,6 +161,7 @@ private fun LowBatteryBanner(battery: Int?, onDismiss: () -> Unit) {
 @Composable
 private fun MetricsStrip(
     battery: Int?,
+    estimateLabel: String,
     odometer: Float,
     trip: Float,
     distUnit: String,
@@ -166,17 +177,18 @@ private fun MetricsStrip(
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(Panel)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1.15f)) {
             Text("Battery", color = Mute, style = MaterialTheme.typography.labelMedium)
             Text(
                 if (battery == null) "—" else "$battery%",
                 color = batteryColor,
                 style = MaterialTheme.typography.titleMedium,
             )
-            Spacer(Modifier.height(6.dp))
+            Text(estimateLabel, color = Mute, style = MaterialTheme.typography.labelSmall)
+            Spacer(Modifier.height(4.dp))
             LinearProgressIndicator(
                 progress = { (battery ?: 0) / 100f },
                 modifier = Modifier
@@ -189,6 +201,29 @@ private fun MetricsStrip(
         }
         MetricCell("Odometer", "%.1f %s".format(odometer, distUnit), Modifier.weight(1f))
         MetricCell("Trip", "%.1f %s".format(trip, distUnit), Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun StatsStrip(
+    topSpeed: Float,
+    unit: String,
+    sessionLabel: String,
+    onOpen: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Panel)
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MetricCell("Top speed", "%.1f %s".format(topSpeed, unit), Modifier.weight(1f))
+        MetricCell("Session time", sessionLabel, Modifier.weight(1f))
+        Text("Stats", color = Cyan, style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -207,40 +242,55 @@ private fun ControlsCard(
     connected: Boolean,
 ) {
     val gear = state.telemetry.gear ?: Gear.BEGINNER
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(Panel)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Column(Modifier.weight(1f)) {
-            Text("Power", color = Mute, style = MaterialTheme.typography.labelMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column {
+                Text("Power", color = Mute, style = MaterialTheme.typography.labelMedium)
+                Text(
+                    if (state.telemetry.poweredOn == true) "On" else "Standby",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+            }
+            Switch(
+                checked = state.telemetry.poweredOn == true,
+                onCheckedChange = { viewModel.toggleStandby() },
+                enabled = connected,
+            )
+            Spacer(Modifier.weight(1f))
             Text(
-                if (state.telemetry.poweredOn == true) "On" else "Standby",
-                style = MaterialTheme.typography.titleSmall,
+                SlowDown.LABEL,
+                color = if (connected) Amber else Mute,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Amber.copy(alpha = if (connected) 0.22f else 0.10f))
+                    .clickable(enabled = connected, onClick = viewModel::slowDown)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
-        Switch(
-            checked = state.telemetry.poweredOn == true,
-            onCheckedChange = { viewModel.toggleStandby() },
-            enabled = connected,
-        )
-        Box(
-            Modifier
-                .width(1.dp)
-                .height(36.dp)
-                .background(MaterialTheme.colorScheme.outline),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             Gear.entries.forEach { option ->
                 FilterChip(
                     selected = gear == option,
                     onClick = { viewModel.setGear(option) },
                     enabled = connected,
                     label = { Text(option.label) },
+                    modifier = Modifier.weight(1f),
                 )
             }
         }
