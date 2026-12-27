@@ -1,6 +1,6 @@
 # App + BLE debug log export
 
-Hoverboard 1.5.2 can export a single plain-text triage file from Admin, even when no board is connected.
+Hoverboard 1.6.0 can export a single plain-text triage file from Admin, even when no board is connected.
 
 ## How to export
 

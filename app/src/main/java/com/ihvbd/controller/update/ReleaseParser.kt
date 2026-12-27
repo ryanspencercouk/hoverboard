@@ -11,6 +11,7 @@ data class GithubRelease(
     val apkName: String?,
     val apkUrl: String?,
     val apkSize: Long,
+    val sha256Url: String? = null,
 )
 
 object ReleaseParser {
@@ -21,15 +22,18 @@ object ReleaseParser {
         var apkName: String? = null
         var apkUrl: String? = null
         var apkSize = 0L
+        var sha256Url: String? = null
         if (assets != null) {
             for (index in 0 until assets.length()) {
                 val asset = assets.optJSONObject(index) ?: continue
                 val name = asset.optString("name")
-                if (name.endsWith(".apk", ignoreCase = true)) {
+                if (apkName == null && name.endsWith(".apk", ignoreCase = true)) {
                     apkName = name
                     apkUrl = asset.optString("browser_download_url").ifBlank { null }
                     apkSize = asset.optLong("size")
-                    break
+                }
+                if (name.endsWith(".apk.sha256", ignoreCase = true) || name.endsWith(".sha256", ignoreCase = true)) {
+                    sha256Url = asset.optString("browser_download_url").ifBlank { null }
                 }
             }
         }
@@ -42,6 +46,7 @@ object ReleaseParser {
             apkName = apkName,
             apkUrl = apkUrl,
             apkSize = apkSize,
+            sha256Url = sha256Url,
         )
     }
 

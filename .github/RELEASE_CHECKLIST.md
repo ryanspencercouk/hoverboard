@@ -13,3 +13,5 @@ Documentation is kept updated on every release.
 - [ ] All four signing secrets are present; the release workflow fails closed if any is missing
 - [ ] GitHub Release attaches `Hoverboard-X.Y.Z.apk` and `Hoverboard-X.Y.Z.apk.sha256`
 - [ ] The APK is signed with the permanent release keystore
+- [ ] In-app updater can fetch the `.sha256` asset and reject a mismatched APK
+- [ ] Slow Down, Parent PIN lock-on-exit, and dual-board reconnect still match README

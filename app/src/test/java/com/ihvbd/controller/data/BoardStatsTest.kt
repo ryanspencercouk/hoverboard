@@ -1,5 +1,6 @@
 package com.ihvbd.controller.data
 
+import com.ihvbd.controller.protocol.CanonicalUnits
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -63,5 +64,20 @@ class BoardStatsTest {
         assertTrue(tracker.onConnected(charlie, nowMs = 10_000L))
         assertEquals("1:05", BoardStatsCodec.formatSessionTime(65_000L))
         assertEquals("1:01:01", BoardStatsCodec.formatSessionTime(3_661_000L))
+    }
+
+    @Test
+    fun canonicalTopSpeedSurvivesMixedUnitDisplayAndReset() {
+        var stats = emptyList<BoardStats>()
+        stats = BoardStatsCodec.recordTopSpeed(stats, jack, 16.1f)
+        stats = BoardStatsCodec.recordTopSpeed(stats, charlie, 10f)
+        val jackKmh = BoardStatsCodec.get(stats, jack).topSpeedRaw
+        val charlieKmh = BoardStatsCodec.get(stats, charlie).topSpeedRaw
+        assertEquals(16.1f, CanonicalUnits.fasterKmh(jackKmh, charlieKmh))
+        assertEquals(16.1f, CanonicalUnits.displaySpeed(jackKmh, mph = false), 0.001f)
+        assertEquals(9.982f, CanonicalUnits.displaySpeed(jackKmh, mph = true), 0.001f)
+        stats = BoardStatsCodec.reset(stats, jack)
+        assertEquals(0f, BoardStatsCodec.get(stats, jack).topSpeedRaw)
+        assertEquals(10f, BoardStatsCodec.get(stats, charlie).topSpeedRaw)
     }
 }

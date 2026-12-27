@@ -12,6 +12,8 @@ The app can keep two independent GATT sessions at once, one per MAC. `DualConnec
 
 Each session has its own telemetry, diagnostics buffer, reconnect attempts, and high scores. Lights can target both sessions or one nickname.
 
+Writes on a session are serialized so gear, preset, unit, light, and Slow Down sequences cannot interleave. GATT write completions use per-operation deferred results with timeouts. Disconnect, error, timeout, and session teardown always close the GATT handle. Auto-reconnect uses bounded exponential backoff with jitter, and a manual disconnect cancels the active reconnect job.
+
 Admin **Export Debug Log** records scanner state, the per-board session table, and interleaved App + BLE events. See [DEBUG.md](DEBUG.md).
 
 ## GATT
@@ -170,7 +172,7 @@ Riding presets reuse the same builders:
 
 If the current gear already matches, the preset skips the gear sequence and only sends power, steering, and max speed.
 
-Admin **Slow Down** uses the Indoor targets: Beginner gear, max speed 0, power 2, steering 4. It holds those values the same way a preset does.
+Admin **Slow Down** uses the Indoor targets: Beginner gear, max speed 0, power 2, steering 4. It holds those values the same way a preset does. When two boards are connected, Slow Down writes to both sessions and waits for each result before reporting success or a partial failure.
 
 ### XOR checksum
 

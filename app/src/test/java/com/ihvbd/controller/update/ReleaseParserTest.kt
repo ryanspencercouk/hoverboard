@@ -29,7 +29,8 @@ class ReleaseParserTest {
               "html_url": "https://github.com/ryanspencercouk/hoverboard/releases/tag/v1.5.0",
               "assets": [
                 {"name": "notes.txt", "browser_download_url": "https://example.com/notes.txt", "size": 12},
-                {"name": "Hoverboard-1.5.0.apk", "browser_download_url": "https://example.com/Hoverboard-1.5.0.apk", "size": 1234}
+                {"name": "Hoverboard-1.5.0.apk", "browser_download_url": "https://example.com/Hoverboard-1.5.0.apk", "size": 1234},
+                {"name": "Hoverboard-1.5.0.apk.sha256", "browser_download_url": "https://example.com/Hoverboard-1.5.0.apk.sha256", "size": 90}
               ]
             }
         """.trimIndent()
@@ -42,6 +43,7 @@ class ReleaseParserTest {
         assertEquals("Hoverboard-1.5.0.apk", release.apkName)
         assertEquals("https://example.com/Hoverboard-1.5.0.apk", release.apkUrl)
         assertEquals(1234L, release.apkSize)
+        assertEquals("https://example.com/Hoverboard-1.5.0.apk.sha256", release.sha256Url)
         assertTrue(ReleaseParser.isNewerVersion(release.version, "1.4.0"))
     }
 }

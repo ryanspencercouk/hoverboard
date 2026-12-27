@@ -34,6 +34,8 @@ import com.ihvbd.controller.protocol.LedScene
 import com.ihvbd.controller.protocol.LedScenePlayer
 import com.ihvbd.controller.protocol.LightMode
 import com.ihvbd.controller.protocol.PinLock
+import com.ihvbd.controller.protocol.PinThrottle
+import com.ihvbd.controller.ble.SlowDownAll
 import com.ihvbd.controller.protocol.RgbColour
 import com.ihvbd.controller.protocol.RidingPreset
 import com.ihvbd.controller.protocol.TelemetryParser
@@ -148,6 +150,9 @@ data class HoverUiState(
     val updateNeedsInstallPermission: Boolean = false,
     val updateApkPath: String? = null,
     val activeTab: Int = 0,
+    val slowDownStatus: String? = null,
+    val slowDownRetryVisible: Boolean = false,
+    val pinLockoutText: String? = null,
 )
 
 enum class PinPadTarget { ADMIN }
@@ -160,6 +165,7 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
     private val statsStore = app.boardStats
     private val pinStore = app.pinStore
     private val pinLock = PinLock(pinStore.isEnabled())
+    private val pinThrottle = PinThrottle()
     private val batteryTrackers = mutableMapOf<String, BatteryAlertTracker>()
     private val drainEstimators = mutableMapOf<String, BatteryDrainEstimator>()
     private val sessionTrackers = mutableMapOf<String, RideSessionTracker>()
@@ -578,7 +584,19 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
 
     fun applyPreset(preset: RidingPreset) = ble.applyPreset(preset)
 
-    fun slowDown() = ble.slowDown()
+    fun slowDown() {
+        viewModelScope.launch {
+            val results = ble.slowDownAll { mac -> nicknameFor(mac, null) }
+            val summary = SlowDownAll.summarize(results)
+            local.update {
+                it.copy(
+                    slowDownStatus = summary,
+                    slowDownRetryVisible = results.any { result -> !result.success },
+                )
+            }
+            AppEventLog.add("ui", summary)
+        }
+    }
 
     fun setUnits(mph: Boolean) {
         prefs.displayMph = mph
@@ -710,7 +728,11 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
 
     fun closeAdmin() {
         AppEventLog.add("ui", "Close Admin")
-        local.update { it.copy(adminOpen = false) }
+        if (pinLock.enabled) {
+            lockParent()
+        } else {
+            local.update { it.copy(adminOpen = false) }
+        }
     }
 
     fun setActiveTab(tab: Int) {
@@ -728,7 +750,13 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
         val next = (local.value.pinDraft + digit).take(4)
         local.update { it.copy(pinDraft = next, pinError = null) }
         if (next.length < 4) return null
+        val now = System.currentTimeMillis()
+        if (pinThrottle.isLocked(now)) {
+            local.update { it.copy(pinDraft = "", pinError = pinThrottle.countdownText(now), pinLockoutText = pinThrottle.countdownText(now)) }
+            return null
+        }
         return if (pinStore.matches(next)) {
+            pinThrottle.recordSuccess()
             pinLock.unlock()
             val target = local.value.pinPadTarget
             local.update {
@@ -738,12 +766,16 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
                     pinPadTarget = null,
                     pinDraft = "",
                     pinError = null,
+                    pinLockoutText = null,
                     adminOpen = true,
                 )
             }
             target
         } else {
-            local.update { it.copy(pinDraft = "", pinError = "Wrong PIN") }
+            pinThrottle.recordFailure(now)
+            val lockout = pinThrottle.countdownText(System.currentTimeMillis())
+            local.update { it.copy(pinDraft = "", pinError = lockout ?: "Wrong PIN", pinLockoutText = lockout) }
+            if (lockout != null) startPinLockoutTicker()
             null
         }
     }
@@ -768,6 +800,24 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
 
     fun onAppBackgrounded() {
         if (pinLock.enabled) lockParent()
+    }
+
+    fun onAppStopped() {
+        if (pinLock.enabled) lockParent()
+    }
+
+    private var pinLockoutJob: Job? = null
+
+    private fun startPinLockoutTicker() {
+        pinLockoutJob?.cancel()
+        pinLockoutJob = viewModelScope.launch {
+            while (pinThrottle.isLocked(System.currentTimeMillis())) {
+                val text = pinThrottle.countdownText(System.currentTimeMillis())
+                local.update { it.copy(pinLockoutText = text, pinError = text) }
+                delay(1_000)
+            }
+            local.update { it.copy(pinLockoutText = null, pinError = null) }
+        }
     }
 
     fun setPinSetupDraft(value: String) = local.update { it.copy(pinSetupDraft = value.filter { ch -> ch.isDigit() }.take(4)) }

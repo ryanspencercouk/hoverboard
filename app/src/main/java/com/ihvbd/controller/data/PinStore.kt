@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.ihvbd.controller.protocol.PinHasher
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -17,27 +18,20 @@ class PinStore(context: Context) {
 
     fun setPin(pin: String) {
         require(pin.length == 4 && pin.all { it.isDigit() }) { "PIN must be 4 digits" }
-        prefs.edit().putString(KEY_PIN, encrypt(pin)).apply()
+        prefs.edit().putString(KEY_PIN, PinHasher.hash(pin)).apply()
     }
 
     fun matches(pin: String): Boolean {
         val packed = prefs.getString(KEY_PIN, null) ?: return false
-        return runCatching { decrypt(packed) == pin }.getOrDefault(false)
+        if (PinHasher.isSaltedHash(packed)) return PinHasher.matches(pin, packed)
+        val legacy = runCatching { decrypt(packed) }.getOrNull() ?: return false
+        val ok = legacy == pin
+        if (ok) setPin(pin)
+        return ok
     }
 
     fun disable() {
         prefs.edit().remove(KEY_PIN).apply()
-    }
-
-    private fun encrypt(plain: String): String {
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
-        val iv = cipher.iv
-        val ciphertext = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
-        val packed = ByteArray(iv.size + ciphertext.size)
-        System.arraycopy(iv, 0, packed, 0, iv.size)
-        System.arraycopy(ciphertext, 0, packed, iv.size, ciphertext.size)
-        return Base64.encodeToString(packed, Base64.NO_WRAP)
     }
 
     private fun decrypt(packed: String): String {

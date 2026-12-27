@@ -77,6 +77,11 @@ class MainActivity : ComponentActivity() {
         viewModel.onAppBackgrounded()
     }
 
+    override fun onStop() {
+        super.onStop()
+        viewModel.onAppStopped()
+    }
+
     private fun requestNeededPermissions() {
         val needed = requiredPermissions().filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED

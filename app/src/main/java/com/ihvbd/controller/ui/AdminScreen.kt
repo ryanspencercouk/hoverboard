@@ -243,9 +243,15 @@ fun AdminScreen(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
                     .background(Amber.copy(alpha = if (connected) 0.22f else 0.10f))
-                    .clickable(enabled = connected, onClick = viewModel::slowDown)
+                    .clickable(enabled = state.liveBoards.isNotEmpty(), onClick = viewModel::slowDown)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             )
+            if (state.slowDownStatus != null) {
+                Text(state.slowDownStatus, color = Mute, style = MaterialTheme.typography.bodySmall)
+            }
+            if (state.slowDownRetryVisible) {
+                TextButton(onClick = viewModel::slowDown) { Text("Retry Slow Down") }
+            }
         }
 
         AdminCard {

@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
@@ -63,6 +64,7 @@ class BleBoardSession(
     private val adapter: BluetoothAdapter? get() = bluetoothManager?.adapter
     private val queue = GattQueue { message -> logInfo(message) }
     private val connectMutex = Mutex()
+    private val writeSerializer = WriteSerializer()
     private val controlWrites = BleControlWrites(
         writeBytes = { bytes, label -> writeBytes(bytes, label) },
         writeText = { command -> writeText(command) },
@@ -248,6 +250,11 @@ class BleBoardSession(
         listener.onSessionChanged(this@BleBoardSession)
     }
 
+    fun close() {
+        disconnect(userInitiated = true)
+        scope.cancel()
+    }
+
     fun submitPassword(password: String) {
         val prompt = _passwordPrompt.value ?: return
         pendingPassword = password
@@ -280,8 +287,10 @@ class BleBoardSession(
             currentGear = target
             _telemetry.update { it.copy(gear = target) }
             listener.onSessionChanged(this@BleBoardSession)
-            BleWriteGuard.run { controlWrites.setGear(target, current) }
-                .onFailure { reportWriteFailure("gear", it) }
+            writeSerializer.serialized {
+                BleWriteGuard.run { controlWrites.setGear(target, current) }
+                    .onFailure { reportWriteFailure("gear", it) }
+            }
         }
     }
 
@@ -331,6 +340,34 @@ class BleBoardSession(
         )
     }
 
+    suspend fun slowDownAndWait(): Boolean {
+        val current = _telemetry.value.gear ?: currentGear
+        val until = System.currentTimeMillis() + PRESET_HOLD_MS
+        pendingGear = SlowDown.gear
+        pendingGearUntil = until
+        pendingMaxSpeed = SlowDown.MAX_SPEED
+        pendingMaxSpeedUntil = until
+        pendingPower = SlowDown.POWER
+        pendingPowerUntil = until
+        pendingSteering = SlowDown.STEERING
+        pendingSteeringUntil = until
+        currentGear = SlowDown.gear
+        _telemetry.update {
+            it.copy(
+                gear = SlowDown.gear,
+                maxSpeed = SlowDown.MAX_SPEED,
+                powerIntensity = SlowDown.POWER,
+                steeringSensitivity = SlowDown.STEERING,
+            )
+        }
+        listener.onSessionChanged(this@BleBoardSession)
+        return writeSerializer.serialized {
+            BleWriteGuard.run { controlWrites.applyHeldTargets("slow down", SlowDown.frames(current)) }
+                .onFailure { reportWriteFailure("slow down", it) }
+                .isSuccess
+        }
+    }
+
     private fun applyHeldTargets(
         label: String,
         gear: Gear,
@@ -360,19 +397,23 @@ class BleBoardSession(
                 )
             }
             listener.onSessionChanged(this@BleBoardSession)
-            BleWriteGuard.run { controlWrites.applyHeldTargets(label, frames(current)) }
-                .onFailure { reportWriteFailure(label, it) }
+            writeSerializer.serialized {
+                BleWriteGuard.run { controlWrites.applyHeldTargets(label, frames(current)) }
+                    .onFailure { reportWriteFailure(label, it) }
+            }
         }
     }
 
     fun setUnits(mph: Boolean) {
         scope.launch {
-            BleWriteGuard.run { controlWrites.setUnits(mph) }
-                .onSuccess {
-                    prefs.displayMph = mph
-                    _telemetry.update { it.copy(unitsMph = mph) }
-                }
-                .onFailure { reportWriteFailure("units", it) }
+            writeSerializer.serialized {
+                BleWriteGuard.run { controlWrites.setUnits(mph) }
+                    .onSuccess {
+                        prefs.displayMph = mph
+                        _telemetry.update { it.copy(unitsMph = mph) }
+                    }
+                    .onFailure { reportWriteFailure("units", it) }
+            }
         }
     }
 
@@ -412,6 +453,11 @@ class BleBoardSession(
     @SuppressLint("MissingPermission")
     private suspend fun connectInternal(fromReconnect: Boolean) {
         connectMutex.withLock {
+            if (adapter?.isEnabled != true) {
+                _status.value = "Bluetooth is off"
+                listener.onSessionChanged(this@BleBoardSession)
+                return
+            }
             val device = adapter?.getRemoteDevice(mac) ?: run {
                 _status.value = "Bluetooth unavailable"
                 listener.onSessionChanged(this@BleBoardSession)
@@ -588,15 +634,19 @@ class BleBoardSession(
 
     private fun sendText(command: String) {
         scope.launch {
-            BleWriteGuard.run { writeText(command) }
-                .onFailure { reportWriteFailure(command, it) }
+            writeSerializer.serialized {
+                BleWriteGuard.run { writeText(command) }
+                    .onFailure { reportWriteFailure(command, it) }
+            }
         }
     }
 
     private fun sendBinary(bytes: ByteArray, label: String) {
         scope.launch {
-            BleWriteGuard.run { writeBytes(bytes, label) }
-                .onFailure { reportWriteFailure(label, it) }
+            writeSerializer.serialized {
+                BleWriteGuard.run { writeBytes(bytes, label) }
+                    .onFailure { reportWriteFailure(label, it) }
+            }
         }
     }
 

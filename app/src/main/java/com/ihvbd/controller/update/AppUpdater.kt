@@ -2,6 +2,7 @@ package com.ihvbd.controller.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -10,6 +11,7 @@ import com.ihvbd.controller.BuildConfig
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 sealed class InstallResult {
     data object Launched : InstallResult()
@@ -54,14 +56,8 @@ class AppUpdater(context: Context) {
     }
 
     fun fetchLatest(): GithubRelease {
-        val connection = (URL(LATEST_URL).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 12_000
-            readTimeout = 12_000
-            setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "Hoverboard-Android/${BuildConfig.VERSION_NAME}")
-            instanceFollowRedirects = true
-        }
+        if (!UpdateSecurity.isAllowedUrl(LATEST_URL)) error("Updater URL is not allowed")
+        val connection = openAllowed(LATEST_URL, accept = "application/vnd.github+json", readTimeout = 12_000)
         try {
             val code = connection.responseCode
             if (code !in 200..299) error("GitHub HTTP $code")
@@ -74,17 +70,14 @@ class AppUpdater(context: Context) {
 
     fun downloadApk(release: GithubRelease, onProgress: (Float) -> Unit): File {
         val url = release.apkUrl ?: error("Release has no APK")
+        val shaUrl = release.sha256Url ?: error("Release is missing the SHA-256 checksum file")
+        if (!UpdateSecurity.isAllowedUrl(url) || !UpdateSecurity.isAllowedUrl(shaUrl)) {
+            error("Update download host is not allowed")
+        }
         val updatesDir = File(appContext.cacheDir, "updates").apply { mkdirs() }
         updatesDir.listFiles()?.forEach { it.delete() }
         val target = File(updatesDir, "Hoverboard-${release.version}.apk")
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            setRequestProperty("Accept", "application/octet-stream")
-            setRequestProperty("User-Agent", "Hoverboard-Android/${BuildConfig.VERSION_NAME}")
-            instanceFollowRedirects = true
-        }
+        val connection = openAllowed(url, accept = "application/octet-stream", readTimeout = 30_000)
         try {
             val code = connection.responseCode
             if (code !in 200..299) error("Download HTTP $code")
@@ -104,6 +97,17 @@ class AppUpdater(context: Context) {
             }
             onProgress(1f)
             verifyApk(target)
+            val expected = fetchSha256(shaUrl)
+            if (!UpdateSecurity.checksumMatches(target, expected)) {
+                error("Downloaded APK failed SHA-256 verification")
+            }
+            val problem = ApkVerifier.validate(
+                downloaded = inspectApk(target),
+                installedPackage = BuildConfig.APPLICATION_ID,
+                installedVersionCode = BuildConfig.VERSION_CODE.toLong(),
+                installedSignerSha256 = installedSignerSha256(),
+            )
+            if (problem != null) error(problem)
             return target
         } catch (t: Throwable) {
             target.delete()
@@ -131,6 +135,15 @@ class AppUpdater(context: Context) {
         if (!file.exists() || file.length() <= 0L) {
             return InstallResult.Failed("Downloaded APK is missing")
         }
+        val problem = runCatching {
+            ApkVerifier.validate(
+                downloaded = inspectApk(file),
+                installedPackage = BuildConfig.APPLICATION_ID,
+                installedVersionCode = BuildConfig.VERSION_CODE.toLong(),
+                installedSignerSha256 = installedSignerSha256(),
+            )
+        }.getOrElse { it.message ?: "Could not inspect the downloaded APK" }
+        if (problem != null) return InstallResult.Failed(problem)
         if (!canInstallPackages()) return InstallResult.NeedsUnknownSources
         val uri = FileProvider.getUriForFile(
             appContext,
@@ -167,5 +180,83 @@ class AppUpdater(context: Context) {
                 }
             }
         }
+    }
+
+    private fun fetchSha256(url: String): String {
+        val connection = openAllowed(url, accept = "text/plain", readTimeout = 12_000)
+        try {
+            val code = connection.responseCode
+            if (code !in 200..299) error("Checksum HTTP $code")
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            return UpdateSecurity.parseSha256(body) ?: error("Checksum file is malformed")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun openAllowed(startUrl: String, accept: String, readTimeout: Int): HttpURLConnection {
+        var current = startUrl
+        repeat(5) {
+            if (!UpdateSecurity.isAllowedUrl(current)) error("Update download host is not allowed")
+            val connection = (URL(current).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15_000
+                this.readTimeout = readTimeout
+                setRequestProperty("Accept", accept)
+                setRequestProperty("User-Agent", "Hoverboard-Android/${BuildConfig.VERSION_NAME}")
+                instanceFollowRedirects = false
+            }
+            val code = connection.responseCode
+            if (code in 300..399) {
+                val next = connection.getHeaderField("Location") ?: error("Redirect missing Location")
+                connection.disconnect()
+                current = URL(URL(current), next).toString()
+            } else {
+                return connection
+            }
+        }
+        error("Too many update download redirects")
+    }
+
+    private fun inspectApk(file: File): ApkIdentity {
+        val flags = if (Build.VERSION.SDK_INT >= 28) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+        val info = appContext.packageManager.getPackageArchiveInfo(file.absolutePath, flags)
+            ?: error("Could not read the downloaded APK")
+        val version = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
+        return ApkIdentity(
+            packageName = info.packageName ?: "",
+            versionCode = version,
+            signerSha256 = signerSha256(info),
+        )
+    }
+
+    private fun installedSignerSha256(): String {
+        val flags = if (Build.VERSION.SDK_INT >= 28) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+        val info = appContext.packageManager.getPackageInfo(appContext.packageName, flags)
+        return signerSha256(info)
+    }
+
+    private fun signerSha256(info: android.content.pm.PackageInfo): String {
+        val signatures = if (Build.VERSION.SDK_INT >= 28) {
+            info.signingInfo?.apkContentsSigners
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures
+        }
+        val cert = signatures?.firstOrNull()?.toByteArray() ?: error("APK signing certificate is missing")
+        return MessageDigest.getInstance("SHA-256").digest(cert).joinToString("") { "%02X".format(it) }
     }
 }

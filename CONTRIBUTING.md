@@ -15,6 +15,7 @@ Documentation is kept updated on every release. Before tagging `vX.Y.Z`, update:
 - `README.md` version, features, install notes, and safety notes
 - `docs/PROTOCOL.md` if the BLE handshake, commands, or telemetry decode changed
 - `docs/DEBUG.md` if the debug export contents changed
+- PIN, updater, Slow Down, reconnect, and high-score guarantees if those behaviours changed
 - `.github/RELEASE_CHECKLIST.md`
 - Screenshot captions in README if the UI changed
 
