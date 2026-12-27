@@ -94,6 +94,8 @@ class BleController(
     private var scanning = false
     private var scanPausedForConnect = false
     private var reconnectJob: Job? = null
+    private var scanTimeoutJob: Job? = null
+    private var reconnectAttempt = 0
     private val connectQueueMutex = Mutex()
     private var focusedMac: String? = null
     var adminTargetMac: String? = null
@@ -111,6 +113,8 @@ class BleController(
         }
 
         override fun onScanFailed(errorCode: Int) {
+            scanning = false
+            scanTimeoutJob?.cancel()
             _status.value = "Scan failed ($errorCode)"
             AppEventLog.add("ble", "Scan failed error=$errorCode")
         }
@@ -161,12 +165,25 @@ class BleController(
             _status.value = "Scanning"
         }
         scanner.startScan(filters.ifEmpty { null }, settings, scanCallback)
+        scanTimeoutJob?.cancel()
+        scanTimeoutJob = scope.launch {
+            delay(ReconnectPolicy.SCAN_TIMEOUT_MS)
+            if (scanning) {
+                AppEventLog.add("ble", "Scan timeout")
+                stopScan()
+                if (connectedMacs().isEmpty()) {
+                    _status.value = "Scan timed out"
+                }
+            }
+        }
     }
 
     @SuppressLint("MissingPermission")
     fun stopScan() {
         if (!scanning) return
         scanning = false
+        scanTimeoutJob?.cancel()
+        scanTimeoutJob = null
         AppEventLog.add("ble", "Scan stop")
         runCatching { adapter?.bluetoothLeScanner?.stopScan(scanCallback) }
         if (_linkState.value == LinkState.SCANNING && connectedMacs().isEmpty()) {
@@ -194,6 +211,11 @@ class BleController(
     }
 
     private suspend fun connectSerialized(mac: String, name: String?, fromAutoReconnect: Boolean) {
+        if (adapter?.isEnabled != true) {
+            _status.value = "Bluetooth is off"
+            publish()
+            return
+        }
         connectQueueMutex.withLock {
             val key = mac.uppercase()
             userDisconnected.remove(key)
@@ -229,8 +251,12 @@ class BleController(
 
     fun disconnect(mac: String? = null, userInitiated: Boolean = true) {
         val key = (mac ?: focusedMac ?: connectedMacs().firstOrNull())?.uppercase() ?: return
-        if (userInitiated) userDisconnected.add(key)
-        sessions[key]?.disconnect(userInitiated)
+        if (userInitiated) {
+            userDisconnected.add(key)
+            reconnectJob?.cancel()
+            reconnectJob = null
+        }
+        sessions[key]?.close()
         sessions.remove(key)
         if (focusedMac.equals(key, ignoreCase = true)) {
             focusedMac = connectedMacs().firstOrNull()
@@ -243,6 +269,7 @@ class BleController(
 
     fun disconnectAll(userInitiated: Boolean = true) {
         reconnectJob?.cancel()
+        reconnectJob = null
         sessions.keys.toList().forEach { disconnect(it, userInitiated) }
         if (userInitiated) prefs.autoReconnect = false
     }
@@ -265,35 +292,47 @@ class BleController(
 
     fun maybeReconnect() {
         if (!prefs.autoReconnect) return
+        if (adapter?.isEnabled != true) {
+            _status.value = "Bluetooth is off"
+            return
+        }
         val targets = reconnectTargets()
         if (targets.isEmpty()) return
         if (targets.all { sessions[it]?.linkState?.value == LinkState.CONNECTED }) return
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
-            if (connectedMacs().isEmpty()) {
-                _linkState.value = LinkState.RECONNECTING
-                _status.value = "Looking for saved boards"
-            }
-            startScan(showAll = false)
-            val deadline = System.currentTimeMillis() + 20_000
-            while (System.currentTimeMillis() < deadline) {
-                targets.forEach { mac ->
-                    val board = found.entries.firstOrNull { it.key.equals(mac, ignoreCase = true) }?.value
-                    val live = sessions[mac.uppercase()]?.linkState?.value
-                    if (mac.uppercase() !in userDisconnected &&
-                        DualConnectPolicy.canStartConnect(live)
+            reconnectAttempt = 0
+            while (ReconnectPolicy.shouldRetry(reconnectAttempt + 1)) {
+                reconnectAttempt += 1
+                if (connectedMacs().isEmpty()) {
+                    _linkState.value = LinkState.RECONNECTING
+                    _status.value = "Looking for saved boards"
+                }
+                startScan(showAll = false)
+                val deadline = System.currentTimeMillis() + ReconnectPolicy.SCAN_TIMEOUT_MS
+                while (System.currentTimeMillis() < deadline) {
+                    targets.forEach { mac ->
+                        val board = found.entries.firstOrNull { it.key.equals(mac, ignoreCase = true) }?.value
+                        val live = sessions[mac.uppercase()]?.linkState?.value
+                        if (mac.uppercase() !in userDisconnected &&
+                            DualConnectPolicy.canStartConnect(live)
+                        ) {
+                            connectSerialized(board?.mac ?: mac, board?.name, fromAutoReconnect = true)
+                        }
+                    }
+                    if (targets.all { mac ->
+                            sessions[mac.uppercase()]?.linkState?.value == LinkState.CONNECTED ||
+                                mac.uppercase() in userDisconnected
+                        }
                     ) {
-                        connectSerialized(board?.mac ?: mac, board?.name, fromAutoReconnect = true)
+                        reconnectAttempt = 0
+                        return@launch
                     }
+                    delay(250)
                 }
-                if (targets.all { mac ->
-                        sessions[mac.uppercase()]?.linkState?.value == LinkState.CONNECTED ||
-                            mac.uppercase() in userDisconnected
-                    }
-                ) {
-                    break
-                }
-                delay(250)
+                stopScan()
+                if (!ReconnectPolicy.shouldRetry(reconnectAttempt + 1)) break
+                delay(ReconnectPolicy.delayMs(reconnectAttempt))
             }
             if (connectedMacs().isEmpty() && _linkState.value == LinkState.RECONNECTING) {
                 _linkState.value = LinkState.DISCONNECTED
@@ -309,6 +348,16 @@ class BleController(
     fun setSteering(level: Int) = targetSession()?.setSteering(level)
     fun applyPreset(preset: RidingPreset) = targetSession()?.applyPreset(preset)
     fun slowDown() = targetSession()?.slowDown()
+
+    suspend fun slowDownAll(nicknames: (String) -> String): List<BoardWriteResult> {
+        val live = connectedSessions()
+        return live.map { session ->
+            BoardWriteResult(
+                nickname = nicknames(session.mac),
+                success = session.slowDownAndWait(),
+            )
+        }
+    }
 
     fun setUnits(mph: Boolean) {
         connectedSessions().forEach { it.setUnits(mph) }

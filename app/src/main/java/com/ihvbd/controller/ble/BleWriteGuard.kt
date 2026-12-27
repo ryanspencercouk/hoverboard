@@ -3,11 +3,14 @@ package com.ihvbd.controller.ble
 import com.ihvbd.controller.protocol.Commands
 import com.ihvbd.controller.protocol.Gear
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 
 object BleWriteGuard {
     suspend fun <T> run(block: suspend () -> T): Result<T> {
         return try {
             Result.success(block())
+        } catch (timeout: TimeoutCancellationException) {
+            Result.failure(timeout)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (t: Throwable) {

@@ -75,6 +75,10 @@ fun PinPadOverlay(
                 Spacer(Modifier.height(8.dp))
                 Text(state.pinError, color = Rose)
             }
+            if (state.pinLockoutText != null && state.pinLockoutText != state.pinError) {
+                Spacer(Modifier.height(8.dp))
+                Text(state.pinLockoutText, color = Rose)
+            }
             Spacer(Modifier.height(16.dp))
             listOf(
                 listOf('1', '2', '3'),

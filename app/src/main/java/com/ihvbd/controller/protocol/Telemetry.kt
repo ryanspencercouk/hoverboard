@@ -148,13 +148,11 @@ object TelemetryParser {
     }
 
     fun displaySpeed(raw: Float?, mph: Boolean): Float {
-        val value = raw ?: 0f
-        return if (mph) value * 0.62f else value
+        return CanonicalUnits.displaySpeed(raw, mph)
     }
 
     fun displayDistance(raw: Float?, mph: Boolean): Float {
-        val value = raw ?: 0f
-        return if (mph) value * 0.62f else value
+        return CanonicalUnits.displayDistance(raw, mph)
     }
 
     private fun isCompleteTelemetryFrame(frame: ByteArray): Boolean {
