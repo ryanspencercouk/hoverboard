@@ -2,14 +2,14 @@
 
 Native Android BLE controller for the `ihvbd01` hoverboard. Version **1.5.2** (`versionCode` 13) replaces the stock iHoverboard 1.0.1 app with a local GATT client: no maps, ride tracking, accounts, ads, or ride-upload backend. The app can check public GitHub Releases over HTTPS for updates.
 
-The launcher name is **Hoverboard**. The application id stays `com.ihvbd.controller`, so this build updates in place over earlier sideloaded versions.
+The launcher name is **Hoverboard**. The application id stays `com.ihvbd.controller`. In-place upgrades also require a compatible signing certificate; older debug-signed builds may require a separate, user-approved migration.
 
 - [Protocol reference](docs/PROTOCOL.md)
 - [Debug log export](docs/DEBUG.md)
 - [Release checklist](.github/RELEASE_CHECKLIST.md)
 - [Contributing](CONTRIBUTING.md)
 
-Documentation is updated on every release so README, `docs/`, and the release checklist match the shipped app.
+Documentation is updated on every release so README, `docs/`, and the release checklist match the shipped app. PR CI runs unit tests, Android lint and a debug build without release secrets.
 
 ## Screenshots
 
@@ -66,7 +66,7 @@ These images are **simulated UI previews** of the current Hoverboard screens. Th
 - BLE notification watchdog waits 8 seconds before dropping a quiet link
 - In-app updater checks `https://api.github.com/repos/ryanspencercouk/hoverboard/releases/latest` about every 6 hours, or immediately from Admin **Check for updates**, and can download/install a newer APK
 - GitHub Actions auto-release on `v*` tags, attaching `Hoverboard-<version>.apk`
-- Permanent release signing uses GitHub secrets when they are present; otherwise the workflow falls back to a debug-signed APK
+- Public releases require permanent signing and publish an APK SHA-256 checksum. Debug builds are local/CI only.
 
 ## Compared with the stock iHoverboard app
 
@@ -137,14 +137,14 @@ Local release signing uses the same environment variables as CI:
 
 `.github/workflows/release.yml` runs on `v*` tag pushes and `workflow_dispatch`. It sets up JDK 17, accepts the runner Android SDK licenses with `sdkmanager`, installs platform 35 and build-tools 35.0.0, runs `./gradlew test`, builds an APK, renames it to `Hoverboard-<version>.apk`, and creates or updates the GitHub Release with generated notes.
 
-If `SIGNING_KEYSTORE_BASE64` is set, the workflow decodes that keystore and runs `./gradlew assembleRelease` with:
+The release workflow runs only on a version tag pointing to main and requires all signing secrets:
 
 - `SIGNING_KEYSTORE_BASE64`
 - `SIGNING_KEYSTORE_PASSWORD`
 - `SIGNING_KEY_ALIAS`
 - `SIGNING_KEY_PASSWORD`
 
-Never commit a keystore or those secret values. If the secrets are empty, the workflow falls back to `./gradlew assembleDebug`.
+Never commit a keystore or those secret values. Configure the repository Actions variable `RELEASE_SIGNER_SHA256` to the verified permanent signing certificate's SHA-256 (not the APK hash). Missing credentials, signature mismatch or mismatched APK version/package fail publication. Verify the published companion `.apk.sha256` file before installing. Debug signing is never used to publish a release.
 
 Use the same release keystore for every tagged build so the in-app updater can install over the previous APK.
 
