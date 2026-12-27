@@ -887,8 +887,6 @@ class HoverboardViewModel(application: Application) : AndroidViewModel(applicati
         )
     }
 
-    fun sendRaw(text: String) = ble.sendRaw(text)
-
     private fun onSessions(sessions: List<SessionSnapshot>) {
         val now = System.currentTimeMillis()
         val liveMacs = sessions.filter { it.linkState == LinkState.CONNECTED }.map { it.mac.uppercase() }.toSet()

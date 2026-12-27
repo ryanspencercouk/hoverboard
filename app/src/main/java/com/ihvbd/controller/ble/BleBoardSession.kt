@@ -63,6 +63,11 @@ class BleBoardSession(
     private val adapter: BluetoothAdapter? get() = bluetoothManager?.adapter
     private val queue = GattQueue { message -> logInfo(message) }
     private val connectMutex = Mutex()
+    private val controlWrites = BleControlWrites(
+        writeBytes = { bytes, label -> writeBytes(bytes, label) },
+        writeText = { command -> writeText(command) },
+        pause = { delay(it) },
+    )
 
     private val _linkState = MutableStateFlow(LinkState.DISCONNECTED)
     val linkState: StateFlow<LinkState> = _linkState.asStateFlow()
@@ -120,6 +125,7 @@ class BleBoardSession(
     private var pendingSteeringUntil = 0L
 
     private val gattCallback = object : BluetoothGattCallback() {
+        @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             lastGattStatus = status
             lastGattState = newState
@@ -127,8 +133,10 @@ class BleBoardSession(
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                 logInfo("GATT connected")
                 connectionReady?.complete(true)
-                gatt.requestMtu(185)
-                gatt.discoverServices()
+                runCatching { gatt.requestMtu(185) }
+                    .onFailure { logInfo("requestMtu failed: ${it.message}") }
+                runCatching { gatt.discoverServices() }
+                    .onFailure { logInfo("discoverServices failed: ${it.message}") }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 logInfo("GATT disconnected status=$status")
                 connectionReady?.complete(false)
@@ -247,7 +255,10 @@ class BleBoardSession(
         listener.onPasswordPrompt(this, null)
         passwordWaiter?.complete(true)
         if (_linkState.value != LinkState.AUTHENTICATING) {
-            scope.launch { sendPasswordAndWait(password) }
+            scope.launch {
+                BleWriteGuard.run { sendPasswordAndWait(password) }
+                    .onFailure { reportWriteFailure("password", it) }
+            }
         }
     }
 
@@ -269,11 +280,8 @@ class BleBoardSession(
             currentGear = target
             _telemetry.update { it.copy(gear = target) }
             listener.onSessionChanged(this@BleBoardSession)
-            val sequence = if (target == Gear.SPORT) Commands.gearUpSequence() else Commands.gearDownSequence()
-            sequence.forEachIndexed { index, frame ->
-                writeBytes(frame, "gear ${Commands.toHex(frame)}")
-                if (index != sequence.lastIndex) delay(Commands.GEAR_FRAME_SPACING_MS)
-            }
+            BleWriteGuard.run { controlWrites.setGear(target, current) }
+                .onFailure { reportWriteFailure("gear", it) }
         }
     }
 
@@ -352,21 +360,19 @@ class BleBoardSession(
                 )
             }
             listener.onSessionChanged(this@BleBoardSession)
-            val sequence = frames(current)
-            sequence.forEachIndexed { index, frame ->
-                writeBytes(frame, "$label ${Commands.toHex(frame)}")
-                if (index != sequence.lastIndex) delay(Commands.GEAR_FRAME_SPACING_MS)
-            }
+            BleWriteGuard.run { controlWrites.applyHeldTargets(label, frames(current)) }
+                .onFailure { reportWriteFailure(label, it) }
         }
     }
 
     fun setUnits(mph: Boolean) {
         scope.launch {
-            writeText(Commands.unitSet(mph))
-            delay(80)
-            writeBytes(Commands.unitBinary(mph), "unit binary")
-            prefs.displayMph = mph
-            _telemetry.update { it.copy(unitsMph = mph) }
+            BleWriteGuard.run { controlWrites.setUnits(mph) }
+                .onSuccess {
+                    prefs.displayMph = mph
+                    _telemetry.update { it.copy(unitsMph = mph) }
+                }
+                .onFailure { reportWriteFailure("units", it) }
         }
     }
 
@@ -387,13 +393,6 @@ class BleBoardSession(
     fun stopSelfCheck() {
         selfCheckActive = false
         sendBinary(Commands.selfCheck(false), "self-check stop")
-    }
-
-    fun sendRaw(text: String) = sendText(text)
-
-    fun sendRawHex(hex: String) {
-        val bytes = Commands.hexFrame(hex)
-        sendBinary(bytes, "raw hex")
     }
 
     fun clearDiag() {
@@ -589,13 +588,24 @@ class BleBoardSession(
 
     private fun sendText(command: String) {
         scope.launch {
-            runCatching { writeText(command) }.onFailure { logInfo("TX failed: ${it.message}") }
+            BleWriteGuard.run { writeText(command) }
+                .onFailure { reportWriteFailure(command, it) }
         }
     }
 
     private fun sendBinary(bytes: ByteArray, label: String) {
         scope.launch {
-            runCatching { writeBytes(bytes, label) }.onFailure { logInfo("TX failed: ${it.message}") }
+            BleWriteGuard.run { writeBytes(bytes, label) }
+                .onFailure { reportWriteFailure(label, it) }
+        }
+    }
+
+    private fun reportWriteFailure(label: String, error: Throwable) {
+        val message = error.message ?: "Write failed"
+        logInfo("TX failed ($label): $message")
+        if (_linkState.value == LinkState.CONNECTED) {
+            _status.value = "Write failed"
+            listener.onSessionChanged(this@BleBoardSession)
         }
     }
 

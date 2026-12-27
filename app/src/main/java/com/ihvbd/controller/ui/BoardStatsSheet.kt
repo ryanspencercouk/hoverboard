@@ -54,7 +54,7 @@ fun BoardStatsSheet(state: HoverUiState, viewModel: HoverboardViewModel) {
             Spacer(Modifier.height(12.dp))
             val boards = statsBoards(state)
             if (boards.isEmpty()) {
-                Text("Connect Jack's Board or Charlie's Board to start recording scores.", color = Mute)
+                Text("Connect Board 1 or Board 2 to start recording scores.", color = Mute)
             }
             boards.forEach { board ->
                 val stats = BoardStatsCodec.get(state.boardStats, board.mac)

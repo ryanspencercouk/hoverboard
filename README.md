@@ -34,25 +34,25 @@ These images are **simulated UI previews** of the current Hoverboard screens. Th
 - Dashboard is a read-only riding display: live speed, battery, remaining-time estimate, odometer, trip, session time, and high scores
 - Subtle Admin button on Dashboard, protected by the optional 4-digit Parent PIN
 - Per-board high scores keyed by MAC: top speed, longest ride, total sessions, plus live session time
-- Dashboard stats strip that opens a Board Stats sheet with Jack's Board vs Charlie's Board scores and a per-board reset
+- Dashboard stats strip that opens a Board Stats sheet with Board 1 vs Board 2 scores and a per-board reset
 - Battery remaining-time estimate after a 2% drop over at least 2 minutes, counted down to a 10% reserve
 - Low-battery vibration and a dismissible Dashboard banner at 20% or below
 - App-driven LED scenes on Lights: Rainbow, Police, Festive, and Sunset, plus up to 4 saved favourite colours
 
 ### Dual-board BLE
 
-- Simultaneous connections to Jack's Board and Charlie's Board, each with its own GATT session, telemetry, and high scores
+- Simultaneous connections to Board 1 and Board 2, each with its own GATT session, telemetry, and high scores
 - Boards, Scanner, and Dashboard show live Connecting / Authenticating / Retry states so a second board can join without dropping the first
 - Connect All starts saved boards one after another, pauses scanning during each GATT connect, and waits 400 ms between connections
 - Dashboard switches to a dual-board split view when both boards are live
 - Lights can target Both boards or one nickname, including synced Rainbow / Police / Festive / Sunset scenes
 - Saved boards keep a local nickname, advertised name, MAC, and per-MAC Keystore password
-- Local nicknames such as Jack's Board and Charlie's Board stay on the phone and are never written to the hoverboard
+- Local nicknames such as Board 1 and Board 2 stay on the phone and are never written to the hoverboard. Users can type any custom nickname on their own device
 
 ### Admin
 
 - Admin holds units, auto-reconnect, Parent PIN, local board nicknames, power, gear, Indoor / Balanced / Outdoor presets, Slow Down, and experimental tuning sliders
-- When both boards are live, Admin can target Jack's Board or Charlie's Board
+- When both boards are live, Admin can target Board 1 or Board 2
 - Admin does not change the board Bluetooth name, BLE passcode, or lock codes
 - Optional 4-digit Parent PIN locks Admin on the phone or tablet; Dashboard and Lights stay open
 - Admin footer shows the installed `Hoverboard vX.Y.Z (versionCode)` string
@@ -66,7 +66,8 @@ These images are **simulated UI previews** of the current Hoverboard screens. Th
 - BLE notification watchdog waits 8 seconds before dropping a quiet link
 - In-app updater checks `https://api.github.com/repos/ryanspencercouk/hoverboard/releases/latest` about every 6 hours, or immediately from Admin **Check for updates**, and can download/install a newer APK
 - GitHub Actions auto-release on `v*` tags, attaching `Hoverboard-<version>.apk`
-- Permanent release signing uses GitHub secrets when they are present; otherwise the workflow falls back to a debug-signed APK
+- Permanent release signing is required. The release workflow fails closed if any signing secret is missing, asserts that a `v*` tag matches `versionName`, and publishes a SHA-256 checksum next to the signed APK
+- Pull requests and pushes to `main` run `./gradlew test lintDebug assembleDebug`
 
 ## Compared with the stock iHoverboard app
 
@@ -90,7 +91,7 @@ This repository builds a debug APK for sideloading. Tagged GitHub Releases also 
 3. Install the APK. If an older `com.ihvbd.controller` build is already present, install over it; do not uninstall first unless you intend to wipe saved boards and Keystore passwords.
 4. Grant Nearby devices / Bluetooth permission. Android 11 and older also ask for location because legacy BLE scan requires it.
 5. Power the hoverboard, open Hoverboard, and scan. The default board password is `000000`.
-6. To ride both boards, save Jack's Board and Charlie's Board, then tap **Connect All**. Dashboard shows both live boards together.
+6. To ride both boards, save Board 1 and Board 2, then tap **Connect All**. Dashboard shows both live boards together.
 
 ### Family Link
 
@@ -116,8 +117,7 @@ The updater needs `INTERNET` and `REQUEST_INSTALL_PACKAGES`. If Android has not 
 Requirements: JDK 17+, Android SDK 35.
 
 ```bash
-./gradlew test
-./gradlew assembleDebug
+./gradlew test lintDebug assembleDebug
 ```
 
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk` and signed with the debug keystore.
@@ -135,16 +135,18 @@ Local release signing uses the same environment variables as CI:
 
 ## Auto-release and permanent signing
 
-`.github/workflows/release.yml` runs on `v*` tag pushes and `workflow_dispatch`. It sets up JDK 17, accepts the runner Android SDK licenses with `sdkmanager`, installs platform 35 and build-tools 35.0.0, runs `./gradlew test`, builds an APK, renames it to `Hoverboard-<version>.apk`, and creates or updates the GitHub Release with generated notes.
+`.github/workflows/ci.yml` runs on pull requests and pushes to `main`. It uses JDK 17 and the Android SDK, then runs `./gradlew test lintDebug assembleDebug`.
 
-If `SIGNING_KEYSTORE_BASE64` is set, the workflow decodes that keystore and runs `./gradlew assembleRelease` with:
+`.github/workflows/release.yml` runs on `v*` tag pushes and `workflow_dispatch`. It sets up JDK 17, accepts the runner Android SDK licenses with `sdkmanager`, installs platform 35 and build-tools 35.0.0, runs `./gradlew test`, builds a signed APK, writes `Hoverboard-<version>.apk.sha256`, and creates or updates the GitHub Release with generated notes.
+
+Release signing requires all four secrets:
 
 - `SIGNING_KEYSTORE_BASE64`
 - `SIGNING_KEYSTORE_PASSWORD`
 - `SIGNING_KEY_ALIAS`
 - `SIGNING_KEY_PASSWORD`
 
-Never commit a keystore or those secret values. If the secrets are empty, the workflow falls back to `./gradlew assembleDebug`.
+Never commit a keystore or those secret values. If any secret is missing, the workflow exits non-zero and does not publish a debug-signed APK. When the workflow is triggered by a `v*` tag, the tag version must match `versionName` in `app/build.gradle.kts`.
 
 Use the same release keystore for every tagged build so the in-app updater can install over the previous APK.
 
@@ -172,7 +174,7 @@ See [docs/PROTOCOL.md](docs/PROTOCOL.md) for frame layouts, checksums, the `F6` 
 
 - Default board password is `000000`. This app uses that code to connect and does not offer Admin controls to change the board passcode, Bluetooth hardware name, or lock codes.
 - Parent PIN is off until a parent sets one. The PIN only locks Admin on the phone or tablet.
-- Local board nicknames such as Jack's Board and Charlie's Board stay on the device and are never written to the hoverboard.
+- Local board nicknames such as Board 1 and Board 2 stay on the device and are never written to the hoverboard. Existing saved nicknames on a phone are left unchanged.
 - Dashboard is read-only for riding. Power, gear, presets, Slow Down, and tuning live in Admin.
 - Some `ihvbd01` motor controllers ignore speed, power, and steering limits. Treat those Admin sliders as experimental.
 - Max speed can be adjusted in Beginner gear. It sets the board's tilt-back/warning threshold, not a hard brake.

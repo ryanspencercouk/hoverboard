@@ -13,10 +13,10 @@ class BoardProfilesTest {
         assertEquals(2, boards.size)
         assertEquals("AA:BB:CC:DD:EE:01", boards[0].mac)
 
-        boards = BoardProfiles.rename(boards, "aa:bb:cc:dd:ee:01", "Jack's Board")
-        boards = BoardProfiles.rename(boards, "AA:BB:CC:DD:EE:02", "Charlie's Board")
-        assertEquals("Jack's Board", boards.first { it.mac.endsWith("01") }.displayName)
-        assertEquals("Charlie's Board", boards.first { it.mac.endsWith("02") }.displayName)
+        boards = BoardProfiles.rename(boards, "aa:bb:cc:dd:ee:01", "Board 1")
+        boards = BoardProfiles.rename(boards, "AA:BB:CC:DD:EE:02", "Board 2")
+        assertEquals("Board 1", boards.first { it.mac.endsWith("01") }.displayName)
+        assertEquals("Board 2", boards.first { it.mac.endsWith("02") }.displayName)
 
         val encoded = BoardProfiles.encode(boards)
         val decoded = BoardProfiles.decode(encoded)
@@ -24,15 +24,15 @@ class BoardProfilesTest {
 
         boards = BoardProfiles.forget(boards, "aa:bb:cc:dd:ee:01")
         assertEquals(1, boards.size)
-        assertEquals("Charlie's Board", boards.single().nickname)
+        assertEquals("Board 2", boards.single().nickname)
         assertTrue(BoardProfiles.decode(null).isEmpty())
     }
 
     @Test
     fun upsertKeepsExistingNickname() {
-        var boards = BoardProfiles.upsert(emptyList(), "11:22:33:44:55:66", "ihvbd01", "Jack's Board")
+        var boards = BoardProfiles.upsert(emptyList(), "11:22:33:44:55:66", "ihvbd01", "Board 1")
         boards = BoardProfiles.upsert(boards, "11:22:33:44:55:66", "ihvbd01-renamed")
-        assertEquals("Jack's Board", boards.single().nickname)
+        assertEquals("Board 1", boards.single().nickname)
         assertEquals("ihvbd01-renamed", boards.single().advertisedName)
     }
 }

@@ -111,4 +111,54 @@ class TelemetryTest {
         assertTrue(messages.any { it is BoardMessage.Text && it.value.contains("CODE_OK") })
         assertTrue(messages.any { it is BoardMessage.TelemetryFrame && it.type == 0xF1 })
     }
+
+    @Test
+    fun parseF1SpeedWhenPayloadContainsFrameDelimiter() {
+        // 18.7 km/h => b3 = 187 = 0xBB. The old delimiter scan truncated this frame.
+        val frame = byteArrayOf(0xAA.toByte(), 0xF1.toByte(), 0x54, 0xBB.toByte(), 0x00, 0xBB.toByte())
+        val telemetry = TelemetryParser.parseNotification(frame)
+            .fold(BoardTelemetry()) { acc, msg -> TelemetryParser.apply(acc, msg) }
+        assertEquals(84, telemetry.batteryPercent)
+        assertEquals(18.7f, telemetry.speedRaw)
+    }
+
+    @Test
+    fun parseOdometerAndTripWhenLowByteIsDelimiter() {
+        val odo = TelemetryParser.parseNotification(
+            byteArrayOf(0xAA.toByte(), 0xF2.toByte(), 0x01, 0xBB.toByte(), 0x00, 0xBB.toByte()),
+        ).fold(BoardTelemetry()) { acc, msg -> TelemetryParser.apply(acc, msg) }
+        assertEquals(44.3f, odo.odometerRaw)
+
+        val trip = TelemetryParser.parseNotification(
+            byteArrayOf(0xAA.toByte(), 0xF3.toByte(), 0x00, 0xBB.toByte(), 0x00, 0xBB.toByte()),
+        ).fold(BoardTelemetry()) { acc, msg -> TelemetryParser.apply(acc, msg) }
+        assertEquals(18.7f, trip.tripRaw)
+    }
+
+    @Test
+    fun truncatedAndMalformedFramesDoNotCorruptLastTelemetry() {
+        val confirmed = TelemetryParser.parseNotification(Commands.hexFrame("AAF1646400BB"))
+            .fold(BoardTelemetry()) { acc, msg -> TelemetryParser.apply(acc, msg) }
+        assertEquals(10.0f, confirmed.speedRaw)
+
+        val truncated = TelemetryParser.parseNotification(byteArrayOf(0xAA.toByte(), 0xF1.toByte(), 0x10))
+            .fold(confirmed) { acc, msg -> TelemetryParser.apply(acc, msg) }
+        assertEquals(10.0f, truncated.speedRaw)
+        assertEquals(100, truncated.batteryPercent)
+
+        val malformed = TelemetryParser.parseNotification(
+            byteArrayOf(0xAA.toByte(), 0xF1.toByte(), 0x10, 0x20, 0x00, 0xAA.toByte()),
+        ).fold(confirmed) { acc, msg -> TelemetryParser.apply(acc, msg) }
+        assertEquals(10.0f, malformed.speedRaw)
+        assertEquals(100, malformed.batteryPercent)
+    }
+
+    @Test
+    fun parseBackToBackTelemetryFrames() {
+        val payload = Commands.hexFrame("AAF164BB00BB") + Commands.hexFrame("AAF201BB00BB")
+        val telemetry = TelemetryParser.parseNotification(payload)
+            .fold(BoardTelemetry()) { acc, msg -> TelemetryParser.apply(acc, msg) }
+        assertEquals(18.7f, telemetry.speedRaw)
+        assertEquals(44.3f, telemetry.odometerRaw)
+    }
 }

@@ -5,8 +5,7 @@ Hoverboard is a sideloaded Android BLE controller. Keep changes small, tested, a
 ## Build
 
 ```bash
-./gradlew test
-./gradlew assembleDebug
+./gradlew test lintDebug assembleDebug
 ```
 
 ## Documentation on every release
