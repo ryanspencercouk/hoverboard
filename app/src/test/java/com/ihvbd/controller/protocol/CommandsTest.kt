@@ -2,6 +2,7 @@ package com.ihvbd.controller.protocol
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CommandsTest {
@@ -53,26 +54,18 @@ class CommandsTest {
     }
 
     @Test
-    fun unitAndLockFramesUseXorChecksum() {
+    fun unitFramesUseXorChecksum() {
         assertEquals("AA190600B5BB", Commands.toHex(Commands.unitBinary(false)))
         assertEquals("AA190601B4BB", Commands.toHex(Commands.unitBinary(true)))
+    }
 
-        val enter = Commands.lockPasswordEnter("123456")
-        assertEquals(0xAA, enter[0].toInt() and 0xFF)
-        assertEquals(0x16, enter[1].toInt() and 0xFF)
-        assertEquals(0x0B, enter[2].toInt() and 0xFF)
-        assertEquals("123456", enter.copyOfRange(3, 9).toString(Charsets.US_ASCII))
-        assertEquals(Checksums.xorIncludingAa(enter.copyOfRange(0, enter.size - 2)), enter[enter.size - 2].toInt() and 0xFF)
-        assertEquals(0xBB, enter.last().toInt() and 0xFF)
-
-        val change = Commands.lockPasswordChange("123456", "654321")
-        assertEquals(0x17, change[1].toInt() and 0xFF)
-        assertEquals(0x11, change[2].toInt() and 0xFF)
-        assertEquals("123456654321", change.copyOfRange(3, 15).toString(Charsets.US_ASCII))
-        assertEquals(
-            Checksums.xorIncludingAa(change.copyOfRange(0, change.size - 2)),
-            change[change.size - 2].toInt() and 0xFF,
-        )
+    @Test
+    fun boardIdentityMutationCommandsAreIntentionallyAbsent() {
+        val names = Commands::class.java.methods.map { it.name }.toSet()
+        assertTrue("rename" !in names)
+        assertTrue("changeBoardPassword" !in names)
+        assertTrue("lockPasswordEnter" !in names)
+        assertTrue("lockPasswordChange" !in names)
     }
 
     @Test
@@ -82,8 +75,6 @@ class CommandsTest {
         assertEquals("+UNIT=?", Commands.unitQuery())
         assertEquals("+UNIT=0", Commands.unitSet(false))
         assertEquals("+UNIT=1", Commands.unitSet(true))
-        assertEquals("SN+MyBoard", Commands.rename("MyBoard"))
-        assertEquals("SC+123456", Commands.changeBoardPassword("123456"))
         assertEquals("+PRGB=?", Commands.lightsQuery())
         assertEquals("+PRGB=AE", Commands.lightsOff())
         assertEquals("+PRGB=AE", Commands.lightsSet(LightMode.OFF, 5, 1, 2, 3, sendBgr = true))

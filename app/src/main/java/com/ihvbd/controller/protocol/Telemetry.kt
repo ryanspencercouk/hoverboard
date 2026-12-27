@@ -36,11 +36,13 @@ object TelemetryParser {
             if (start == 0xAA) {
                 val end = findFrameEnd(bytes, index)
                 if (end < 0) {
+                    // Truncated or malformed remainder: keep it as binary and do not
+                    // apply a partial frame over the last confirmed telemetry.
                     messages += BoardMessage.Binary(bytes.copyOfRange(index, bytes.size))
                     break
                 }
                 val frame = bytes.copyOfRange(index, end + 1)
-                if (frame.size == 6) {
+                if (isCompleteTelemetryFrame(frame)) {
                     messages += BoardMessage.TelemetryFrame(
                         type = frame[1].toInt() and 0xFF,
                         b2 = frame[2].toInt() and 0xFF,
@@ -155,7 +157,27 @@ object TelemetryParser {
         return if (mph) value * 0.62f else value
     }
 
+    private fun isCompleteTelemetryFrame(frame: ByteArray): Boolean {
+        if (frame.size != 6) return false
+        if ((frame[0].toInt() and 0xFF) != 0xAA) return false
+        if ((frame[5].toInt() and 0xFF) != 0xBB) return false
+        val type = frame[1].toInt() and 0xFF
+        return type in 0xF0..0xFF || type == 0xC0
+    }
+
     private fun findFrameEnd(bytes: ByteArray, start: Int): Int {
+        if (start + 1 >= bytes.size) return -1
+        val type = bytes[start + 1].toInt() and 0xFF
+        val fixedLength = when {
+            type == 0xA3 -> 10
+            type in 0xF0..0xFF || type == 0xC0 -> 6
+            else -> null
+        }
+        if (fixedLength != null) {
+            val end = start + fixedLength - 1
+            if (end >= bytes.size) return -1
+            return if ((bytes[end].toInt() and 0xFF) == 0xBB) end else -1
+        }
         for (i in start + 1 until bytes.size) {
             if ((bytes[i].toInt() and 0xFF) == 0xBB) return i
         }

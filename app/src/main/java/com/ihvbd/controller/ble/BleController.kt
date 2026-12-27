@@ -126,11 +126,6 @@ class BleController(
     private fun activeSessionCount(): Int =
         DualConnectPolicy.activeCount(sessions.values.map { it.linkState.value })
 
-    private fun pruneDisconnectedSessions() {
-        // Keep failed/disconnected sessions so the UI can show Retry.
-        // MAX_SESSIONS counts only active CONNECTING/AUTHENTICATING/RECONNECTING/CONNECTED sessions.
-    }
-
     fun setAdminTarget(mac: String?) {
         adminTargetMac = mac?.uppercase()
         publish()
@@ -202,7 +197,6 @@ class BleController(
         connectQueueMutex.withLock {
             val key = mac.uppercase()
             userDisconnected.remove(key)
-            pruneDisconnectedSessions()
             val existing = sessions[key]
             if (DualConnectPolicy.shouldIgnoreDuplicateConnect(existing?.linkState?.value)) {
                 existing?.connectAndWait(name, fromAutoReconnect)
@@ -238,7 +232,6 @@ class BleController(
         if (userInitiated) userDisconnected.add(key)
         sessions[key]?.disconnect(userInitiated)
         sessions.remove(key)
-        pruneDisconnectedSessions()
         if (focusedMac.equals(key, ignoreCase = true)) {
             focusedMac = connectedMacs().firstOrNull()
         }
@@ -329,7 +322,6 @@ class BleController(
 
     fun startSelfCheck() = targetSession()?.startSelfCheck()
     fun stopSelfCheck() = targetSession()?.stopSelfCheck()
-    fun sendRaw(text: String) = targetSession()?.sendRaw(text)
     fun clearDiag() {
         sessions.values.forEach { it.clearDiag() }
     }

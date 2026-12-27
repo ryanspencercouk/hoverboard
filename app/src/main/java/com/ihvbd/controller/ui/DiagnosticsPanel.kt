@@ -159,7 +159,8 @@ private fun copyLog(context: Context, text: String) {
 }
 
 private fun shareLog(context: Context, text: String, fileName: String) {
-    val file = File(context.cacheDir, fileName)
+    val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
+    val file = File(exportsDir, fileName)
     file.writeText(text)
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     val intent = Intent(Intent.ACTION_SEND).apply {

@@ -4,7 +4,7 @@ Technical reference for the Hoverboard controller talking to an `ihvbd01` board.
 
 Default board password: `000000`.
 
-Hoverboard 1.5.2 does not expose Admin actions that write a new board password, Bluetooth hardware name, or lock code. Those protocol commands remain documented here for reference only. Local nicknames and the Parent PIN never go over BLE.
+Hoverboard does not expose Admin actions that write a new board password, Bluetooth hardware name, or lock code. The app also does not ship command builders for `SN+`, `SC+`, or lock-password frames. Those protocol commands remain documented here for reference only. Local nicknames and the Parent PIN never go over BLE.
 
 ## Dual-board sessions
 
@@ -105,8 +105,8 @@ The board replies `CODE_OK` or `CODE_NG`. The default code is `000000`. After a 
 | `GETDEVID` | Request model / device id |
 | `+UNIT=?` | Query units |
 | `+UNIT=0` / `+UNIT=1` | km / miles. Follow with the binary unit frame |
-| `SN+<name>` | Rename advertised Bluetooth name. Documented only; Hoverboard 1.5.2 does not send this |
-| `SC+<password>` | Change board password. Documented only; Hoverboard 1.5.2 does not send this |
+| `SN+<name>` | Rename advertised Bluetooth name. Documented only; the app does not send this |
+| `SC+<password>` | Change board password. Documented only; the app does not send this |
 | `+PRGB=?` | Query lights |
 | `+PRGB=AE` | Lights off |
 | `+PRGB=<mode><tt><colour>` | Set lights |
@@ -180,8 +180,8 @@ Used by unit and lock-password frames. XOR every byte from `AA` up to but not in
 | --- | --- |
 | Units km | `AA190600B5BB` |
 | Units miles | `AA190601B4BB` |
-| Enter lock password | `AA 16 0B <6 ASCII chars> <xor> BB`. Documented only; Hoverboard 1.5.2 does not send this |
-| Change lock password | `AA 17 11 <old 6> <new 6> <xor> BB`. Documented only; Hoverboard 1.5.2 does not send this |
+| Enter lock password | `AA 16 0B <6 ASCII chars> <xor> BB`. Documented only; the app does not send this |
+| Change lock password | `AA 17 11 <old 6> <new 6> <xor> BB`. Documented only; the app does not send this |
 
 ## Telemetry frames
 
@@ -248,4 +248,12 @@ Example: `b3 = 0x40` (`01000000`) sets bit 0, so Brake is Fault and the other ei
 
 ## Notification parsing
 
-A single notify packet may mix ASCII and binary. The parser walks the buffer, extracts `AA ... BB` frames, and treats the bytes between frames as UTF-8 text. Six-byte `AA` frames become telemetry. Other `AA` frames, including 10-byte `AA A3` self-check results, are kept as binary messages.
+A single notify packet may mix ASCII and binary. The parser walks the buffer and treats the bytes between frames as UTF-8 text.
+
+Known inbound frames are parsed by length, not by scanning for the first `0xBB`:
+
+- `AA Fx` telemetry and `AA C0` extra frames are 6 bytes and must end with `0xBB` at index 5. Payload bytes such as speed `18.7` (`b3 = 0xBB`) or an odometer/trip low byte of `0xBB` stay inside the frame.
+- `AA A3` self-check frames are 10 bytes and must end with `0xBB` at index 9, even when a payload byte is `0xBB`.
+- Unknown or variable frames still fall back to delimiter scanning.
+
+Truncated or malformed frames are kept as binary leftovers and are not applied over the last confirmed telemetry. Inbound checksum enforcement is intentionally deferred until real hardware packet captures confirm the board checksum algorithm, so valid frames are not dropped.

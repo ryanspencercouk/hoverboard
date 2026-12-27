@@ -41,7 +41,7 @@ import com.ihvbd.controller.ui.theme.Mint
 import com.ihvbd.controller.ui.theme.Mute
 import com.ihvbd.controller.ui.theme.Rose
 
-private val NicknameChips = listOf("Jack's Board", "Charlie's Board")
+private val NicknameChips = listOf("Board 1", "Board 2")
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -62,7 +62,7 @@ fun BoardSwitcherSheet(state: HoverUiState, viewModel: HoverboardViewModel) {
             Text("Boards", style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(8.dp))
             if (state.savedBoards.isEmpty()) {
-                Text("No saved boards yet. Scan to add Jack's or Charlie's board.", color = Mute)
+                Text("No saved boards yet. Scan to add Board 1 or Board 2.", color = Mute)
             }
             if (state.savedBoards.isNotEmpty()) {
                 Button(

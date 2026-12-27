@@ -42,6 +42,17 @@ class SelfCheckAndExtraTelemetryTest {
     }
 
     @Test
+    fun parserKeepsAaA3IntactWhenPayloadContainsDelimiter() {
+        val frame = Commands.hexFrame("AAA300BB00000000BBBB")
+        val messages = TelemetryParser.parseNotification(frame)
+        assertEquals(1, messages.size)
+        val binary = messages.single() as BoardMessage.Binary
+        assertEquals(10, binary.raw.size)
+        val telemetry = TelemetryParser.apply(BoardTelemetry(), binary)
+        assertEquals(9, telemetry.selfCheck.size)
+    }
+
+    @Test
     fun extraFramesDecodeAsDecimalBytesAndU16() {
         var telemetry = BoardTelemetry()
         listOf("AAF4010200BB", "AAF50A1400BB", "AAFA112200BB", "AAC0334400BB").forEach { hex ->

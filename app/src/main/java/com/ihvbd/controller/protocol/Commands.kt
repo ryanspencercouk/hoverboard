@@ -11,10 +11,6 @@ object Commands {
 
     fun unitSet(mph: Boolean): String = if (mph) "+UNIT=1" else "+UNIT=0"
 
-    fun rename(name: String): String = "SN+$name"
-
-    fun changeBoardPassword(password: String): String = "SC+$password"
-
     fun lightsQuery(): String = "+PRGB=?"
 
     fun lightsOff(): String = "+PRGB=AE"
@@ -65,22 +61,6 @@ object Commands {
     )
 
     fun unitBinary(mph: Boolean): ByteArray = xorFrame(byteArrayOf(0x19, 0x06, if (mph) 0x01 else 0x00))
-
-    fun lockPasswordEnter(password: String): ByteArray {
-        require(password.length == 6) { "Lock password must be 6 characters" }
-        val payload = byteArrayOf(0x16, 0x0B) + password.toByteArray(Charsets.US_ASCII)
-        return xorFrame(payload)
-    }
-
-    fun lockPasswordChange(oldPassword: String, newPassword: String): ByteArray {
-        require(oldPassword.length == 6 && newPassword.length == 6) {
-            "Lock passwords must be 6 characters"
-        }
-        val payload = byteArrayOf(0x17, 0x11) +
-            oldPassword.toByteArray(Charsets.US_ASCII) +
-            newPassword.toByteArray(Charsets.US_ASCII)
-        return xorFrame(payload)
-    }
 
     fun zeroBitFrame(type: Int, value: Int): ByteArray {
         val payload = byteArrayOf(type.toByte(), value.toByte())

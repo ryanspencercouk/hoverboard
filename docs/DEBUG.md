@@ -8,6 +8,7 @@ Hoverboard 1.5.2 can export a single plain-text triage file from Admin, even whe
 2. Tap **Export Debug Log**, or use Copy / Save / Share in the diagnostics card.
 3. The file name is `hoverboard-debug-YYYYMMDD-HHMMSS.txt`.
 4. Share uses Android `FileProvider` and the system share sheet. Save uses the Storage Access Framework.
+5. Shared debug files are written under `cache/exports/`. Downloaded updater APKs stay under `cache/updates/`.
 
 ## What the file contains
 
